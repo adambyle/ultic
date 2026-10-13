@@ -312,21 +312,222 @@ impl Iterator for FieldSpaces {
     }
 }
 
-/// The state of a single tic-tac-toe game board.
+/// The state of a simple tic-tac-toe sub-board.
+///
+/// Represented by 2 packed 9-bit fields.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct SubBoard(u32);
+
+impl SubBoard {
+    pub(crate) const X_FIELD_OFFSET: u8 = 0;
+    pub(crate) const O_FIELD_OFFSET: u8 = 9;
+
+    pub const fn new() -> Self {
+        SubBoard(0)
+    }
+
+    /// Create a sub-board from the X and O fields.
+    ///
+    /// # Errors
+    ///
+    /// The X field and the O field must have no overlap
+    /// (only one player can occupy each space). Overlaps
+    /// are returned in an error.
+    pub const fn from_fields(x_field: Field, o_field: Field) -> Result<Self, FieldSpaces> {
+        SubBoard::from_fields_variable_player(Player::X, x_field, o_field)
+    }
+
+    /// Create a sub-board from the X and O fields.
+    ///
+    /// The player argument controls which field argument
+    /// belongs to which player.
+    ///
+    /// # Errors
+    ///
+    /// The X field and the O field must have no overlap
+    /// (only one player can occupy each space). Overlaps
+    /// are returned in an error.
+    pub const fn from_fields_variable_player(
+        player: Player,
+        player_field: Field,
+        other_player_field: Field,
+    ) -> Result<Self, FieldSpaces> {
+        // Enforce no overlap between player fields.
+        let player_field_overlap = player_field.bits() & other_player_field.bits();
+        if player_field_overlap != 0 {
+            return Err(FieldSpaces(player_field_overlap));
+        }
+
+        Ok(SubBoard::from_fields_unchecked(
+            player,
+            player_field,
+            other_player_field,
+        ))
+    }
+
+    pub(crate) const fn from_fields_unchecked(
+        player: Player,
+        player_field: Field,
+        other_player_field: Field,
+    ) -> Self {
+        let player_1_field_bits =
+            (player_field.bits() as u32) << SubBoard::player_field_offset(player);
+        let player_2_field_bits =
+            (other_player_field.bits() as u32) << SubBoard::player_field_offset(player.other());
+
+        SubBoard(player_1_field_bits | player_2_field_bits)
+    }
+
+    pub(crate) const fn player_field_offset(player: Player) -> u8 {
+        match player {
+            Player::X => SubBoard::X_FIELD_OFFSET,
+            Player::O => SubBoard::O_FIELD_OFFSET,
+        }
+    }
+
+    pub const fn player_field(self, player: Player) -> Field {
+        let bits = self.0 >> SubBoard::player_field_offset(player);
+        Field::from_bits(bits as u16)
+    }
+
+    pub const fn filled_field(self) -> Field {
+        let bits = self.player_field(Player::X).bits() | self.player_field(Player::O).bits();
+        Field(bits)
+    }
+
+    pub const fn is_space_occupied(self, space: BoardSpace) -> bool {
+        self.filled_field().space(space)
+    }
+
+    pub const fn is_space_empty(self, space: BoardSpace) -> bool {
+        !self.is_space_occupied(space)
+    }
+
+    pub const fn is_space_occupied_by(self, space: BoardSpace, player: Player) -> bool {
+        self.player_field(player).space(space)
+    }
+
+    pub const fn space_player(self, space: BoardSpace) -> Option<Player> {
+        if self.is_space_occupied_by(space, Player::X) {
+            Some(Player::X)
+        } else if self.is_space_occupied_by(space, Player::O) {
+            Some(Player::O)
+        } else {
+            None
+        }
+    }
+
+    /// Replace the bit field for the X or O player. Set bits in the
+    /// provided field 0 out bits in the other player's field, since only
+    /// one player can occupy each space.
+    pub const fn set_player_field(&mut self, player: Player, field: Field) {
+        // Zero bits in other player's field.
+        let mut other_player_field = self.player_field(player.other());
+        other_player_field.0 &= !field.bits();
+
+        *self = SubBoard::from_fields_unchecked(player, field, other_player_field)
+    }
+
+    /// Mark a space as occupied by a certain player.
+    pub const fn set_space_played(&mut self, space: BoardSpace, player: Player) {
+        let space_mask = space.field_mask() as u32;
+        let player_field_offset = SubBoard::player_field_offset(player);
+        let other_player_field_offset = SubBoard::player_field_offset(player.other());
+        self.0 |= space_mask << player_field_offset;
+        self.0 &= !(space_mask << other_player_field_offset);
+    }
+
+    pub const fn set_space_empty(&mut self, space: BoardSpace) {
+        let space_mask = space.field_mask() as u32;
+        self.0 &=
+            !(space_mask << SubBoard::X_FIELD_OFFSET | space_mask << SubBoard::O_FIELD_OFFSET);
+    }
+
+    pub const fn played_spaces(self, player: Player) -> FieldSpaces {
+        self.player_field(player).filled_spaces()
+    }
+
+    pub const fn filled_spaces(self) -> FieldSpaces {
+        self.filled_field().filled_spaces()
+    }
+
+    pub const fn unfilled_spaces(self) -> FieldSpaces {
+        self.filled_field().unfilled_spaces()
+    }
+
+    pub const fn is_filled(self) -> bool {
+        self.filled_field().is_filled()
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn is_winner(self, player: Player) -> bool {
+        self.player_field(player).is_complete()
+    }
+
+    pub const fn winner(self) -> Option<Player> {
+        if self.is_winner(Player::X) {
+            Some(Player::X)
+        } else if self.is_winner(Player::O) {
+            Some(Player::O)
+        } else {
+            None
+        }
+    }
+
+    /// Return a field of spaces which are either occupied by
+    /// the given player or unoccupied.
+    pub const fn potential_field(self, player: Player) -> Field {
+        let field_bits =
+            self.player_field(player).bits() | !self.player_field(player.other()).bits();
+        Field::from_bits(field_bits)
+    }
+
+    pub const fn can_win(self, player: Player) -> bool {
+        self.potential_field(player).is_complete()
+    }
+
+    /// Returns true if it is impossible for either X or O to win. The board may
+    /// still be playable if there are unfilled spaces.
+    pub const fn is_cat(self) -> bool {
+        !self.can_win(Player::X) && !self.can_win(Player::O)
+    }
+
+    /// Return which spaces, when filled by the given player,
+    /// result in a winning game.
+    ///
+    /// Note: if the game is already won, all spaces will be treated
+    /// as a winning space.
+    pub const fn winning_spaces(self, player: Player) -> FieldSpaces {
+        let winning_moves = Field::WINNING_MOVES_TABLE[self.player_field(player).bits() as usize];
+        FieldSpaces(winning_moves & !self.filled_field().bits())
+    }
+}
+
+impl Default for SubBoard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The state of a game board representing the results
+/// of 9 subboards.
 ///
 /// Represented by 3 packed 9-bit fields. The third field
 /// is the "filled" field, which is used to represent
 /// cat game states for the ultimate tic-tac-toe board.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct GameBoard(u32);
+pub struct ResultsBoard(u32);
 
-impl GameBoard {
+impl ResultsBoard {
     pub(crate) const X_FIELD_OFFSET: u8 = 0;
     pub(crate) const O_FIELD_OFFSET: u8 = 9;
     pub(crate) const FILLED_FIELD_OFFSET: u8 = 18;
 
     pub const fn new() -> Self {
-        GameBoard(0)
+        ResultsBoard(0)
     }
 
     /// Create a game board from the three composite fields.
@@ -346,7 +547,7 @@ impl GameBoard {
         o_field: Field,
         filled_field: Option<Field>,
     ) -> Result<Self, FieldSpaces> {
-        GameBoard::from_fields_variable_player(Player::X, x_field, o_field, filled_field)
+        ResultsBoard::from_fields_variable_player(Player::X, x_field, o_field, filled_field)
     }
 
     /// Create a game board from the three composite fields.
@@ -376,7 +577,7 @@ impl GameBoard {
             return Err(FieldSpaces(player_field_overlap));
         }
 
-        Ok(GameBoard::from_fields_unchecked(
+        Ok(ResultsBoard::from_fields_unchecked(
             player,
             player_field,
             other_player_field,
@@ -397,29 +598,29 @@ impl GameBoard {
         };
         let filled_field_bits =
             ((player_field.bits() | other_player_field.bits() | filled_field_bits) as u32)
-                << GameBoard::FILLED_FIELD_OFFSET;
+                << ResultsBoard::FILLED_FIELD_OFFSET;
         let player_1_field_bits =
-            (player_field.bits() as u32) << GameBoard::player_field_offset(player);
+            (player_field.bits() as u32) << ResultsBoard::player_field_offset(player);
         let player_2_field_bits =
-            (other_player_field.bits() as u32) << GameBoard::player_field_offset(player.other());
+            (other_player_field.bits() as u32) << ResultsBoard::player_field_offset(player.other());
 
-        GameBoard(filled_field_bits | player_1_field_bits | player_2_field_bits)
+        ResultsBoard(filled_field_bits | player_1_field_bits | player_2_field_bits)
     }
 
     pub(crate) const fn player_field_offset(player: Player) -> u8 {
         match player {
-            Player::X => GameBoard::X_FIELD_OFFSET,
-            Player::O => GameBoard::O_FIELD_OFFSET,
+            Player::X => ResultsBoard::X_FIELD_OFFSET,
+            Player::O => ResultsBoard::O_FIELD_OFFSET,
         }
     }
 
     pub const fn player_field(self, player: Player) -> Field {
-        let bits = self.0 >> GameBoard::player_field_offset(player);
+        let bits = self.0 >> ResultsBoard::player_field_offset(player);
         Field::from_bits(bits as u16)
     }
 
     pub const fn filled_field(self) -> Field {
-        let bits = self.0 >> GameBoard::FILLED_FIELD_OFFSET;
+        let bits = self.0 >> ResultsBoard::FILLED_FIELD_OFFSET;
         Field::from_bits(bits as u16)
     }
 
@@ -468,8 +669,12 @@ impl GameBoard {
         let mut other_player_field = self.player_field(player.other());
         other_player_field.0 &= !field.bits();
 
-        *self =
-            GameBoard::from_fields_unchecked(player, field, other_player_field, Some(filled_field))
+        *self = ResultsBoard::from_fields_unchecked(
+            player,
+            field,
+            other_player_field,
+            Some(filled_field),
+        )
     }
 
     /// Replace the bit field for filled board spaces. This is all
@@ -478,7 +683,7 @@ impl GameBoard {
     ///
     /// The passed field is automatically ORed with the X and O fields.
     pub const fn set_filled_field(&mut self, field: Field) {
-        *self = GameBoard::from_fields_unchecked(
+        *self = ResultsBoard::from_fields_unchecked(
             Player::X,
             self.player_field(Player::X),
             self.player_field(Player::O),
@@ -490,32 +695,32 @@ impl GameBoard {
     /// space as filled.
     pub const fn set_space_played(&mut self, space: BoardSpace, player: Player) {
         let space_mask = space.field_mask() as u32;
-        let player_field_offset = GameBoard::player_field_offset(player);
-        let other_player_field_offset = GameBoard::player_field_offset(player.other());
+        let player_field_offset = ResultsBoard::player_field_offset(player);
+        let other_player_field_offset = ResultsBoard::player_field_offset(player.other());
         self.0 |=
-            (space_mask << player_field_offset) | (space_mask << GameBoard::FILLED_FIELD_OFFSET);
+            (space_mask << player_field_offset) | (space_mask << ResultsBoard::FILLED_FIELD_OFFSET);
         self.0 &= !(space_mask << other_player_field_offset);
     }
 
     /// Mark a space as blocked if unfilled. No-op if space is already filled.
     pub const fn set_space_filled(&mut self, space: BoardSpace) {
         let space_mask = space.field_mask() as u32;
-        self.0 |= space_mask << GameBoard::FILLED_FIELD_OFFSET;
+        self.0 |= space_mask << ResultsBoard::FILLED_FIELD_OFFSET;
     }
 
     /// Mark a space as blocked and remove existing player pieces.
     pub const fn set_space_blocked(&mut self, space: BoardSpace) {
         let space_mask = space.field_mask() as u32;
-        self.0 &=
-            !(space_mask << GameBoard::X_FIELD_OFFSET | space_mask << GameBoard::O_FIELD_OFFSET);
-        self.0 |= space_mask << GameBoard::FILLED_FIELD_OFFSET;
+        self.0 &= !(space_mask << ResultsBoard::X_FIELD_OFFSET
+            | space_mask << ResultsBoard::O_FIELD_OFFSET);
+        self.0 |= space_mask << ResultsBoard::FILLED_FIELD_OFFSET;
     }
 
     pub const fn set_space_empty(&mut self, space: BoardSpace) {
         let space_mask = space.field_mask() as u32;
-        self.0 &= !(space_mask << GameBoard::X_FIELD_OFFSET
-            | space_mask << GameBoard::O_FIELD_OFFSET
-            | space_mask << GameBoard::FILLED_FIELD_OFFSET);
+        self.0 &= !(space_mask << ResultsBoard::X_FIELD_OFFSET
+            | space_mask << ResultsBoard::O_FIELD_OFFSET
+            | space_mask << ResultsBoard::FILLED_FIELD_OFFSET);
     }
 
     pub const fn played_spaces(self, player: Player) -> FieldSpaces {
@@ -563,6 +768,8 @@ impl GameBoard {
         self.potential_field(player).is_complete()
     }
 
+    /// Returns true if it is impossible for either X or O to win. The board may
+    /// still be playable if there are unfilled spaces.
     pub const fn is_cat(self) -> bool {
         !self.can_win(Player::X) && !self.can_win(Player::O)
     }
@@ -570,7 +777,7 @@ impl GameBoard {
     /// Return which spaces, when filled by the given player,
     /// result in a winning game.
     ///
-    /// Note: if the game is already won: all spaces will be treated
+    /// Note: if the game is already won, all spaces will be treated
     /// as a winning space.
     pub const fn winning_spaces(self, player: Player) -> FieldSpaces {
         let winning_moves = Field::WINNING_MOVES_TABLE[self.player_field(player).bits() as usize];
@@ -578,7 +785,7 @@ impl GameBoard {
     }
 }
 
-impl Default for GameBoard {
+impl Default for ResultsBoard {
     fn default() -> Self {
         Self::new()
     }
