@@ -195,7 +195,7 @@ impl Field {
     /// for a target space state (usually X or O).
     ///
     /// Argument matrix is ordered by row then by column.
-    pub const fn from_space_state_matrix(states: [[Option<Player>; 3]; 3], check: Player) -> Self {
+    pub const fn from_player_matrix(states: [[Option<Player>; 3]; 3], check: Player) -> Self {
         let check = check as u8;
         let mut bits = 0;
         let mut bit_index = 0;
@@ -293,8 +293,13 @@ pub struct FieldSpaces(u16);
 
 impl FieldSpaces {
     /// Returns unconsumed spaces as a field.
-    pub fn to_field(self) -> Field {
+    pub const fn to_field(self) -> Field {
         Field(self.0)
+    }
+
+    pub const fn contains(self, space: BoardSpace) -> bool {
+        let mask = space.field_mask();
+        self.0 & mask == mask
     }
 }
 
@@ -378,11 +383,29 @@ impl SubBoard {
         SubBoard(player_1_field_bits | player_2_field_bits)
     }
 
+    pub const fn from_player_matrix(states: [[Option<Player>; 3]; 3]) -> Self {
+        let x_field = Field::from_player_matrix(states, Player::X);
+        let o_field = Field::from_player_matrix(states, Player::O);
+        SubBoard::from_fields_unchecked(Player::X, x_field, o_field)
+    }
+
     pub(crate) const fn player_field_offset(player: Player) -> u8 {
         match player {
             Player::X => SubBoard::X_FIELD_OFFSET,
             Player::O => SubBoard::O_FIELD_OFFSET,
         }
+    }
+
+    pub const fn to_player_matrix(self) -> [[Option<Player>; 3]; 3] {
+        let mut matrix = [[None; 3]; 3];
+        let mut i = 0;
+        while i < 9 {
+            let space = BoardSpace::ALL[i];
+            matrix[space.row().value() as usize][space.col().value() as usize] =
+                self.space_player(space);
+            i += 1;
+        }
+        matrix
     }
 
     pub const fn player_field(self, player: Player) -> Field {
@@ -788,5 +811,186 @@ impl ResultsBoard {
 impl Default for ResultsBoard {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct GameBoardSpace(u8);
+
+impl GameBoardSpace {
+    pub const fn from_indices(sub_board_index: BoardSpace, sub_board_space: BoardSpace) -> Self {
+        GameBoardSpace(sub_board_index.0 * 9 + sub_board_space.0)
+    }
+
+    pub const fn sub_board_index(self) -> BoardSpace {
+        BoardSpace(self.0 / 9)
+    }
+
+    pub const fn sub_board_space(self) -> BoardSpace {
+        BoardSpace(self.0 % 9)
+    }
+
+    pub(crate) const fn field_mask(self) -> u128 {
+        1 << self.0
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct GameBoard {
+    results: ResultsBoard,
+    x_field: u128,
+    o_field: u128,
+}
+
+impl GameBoard {
+    pub const fn new() -> Self {
+        GameBoard {
+            results: ResultsBoard::new(),
+            x_field: 0,
+            o_field: 0,
+        }
+    }
+
+    /// Return the tic-tac-toe board representing the results
+    /// of each of the subboards. This in turn can be used to
+    /// determine the winner of the overall game.
+    pub const fn results(&self) -> ResultsBoard {
+        self.results
+    }
+
+    const fn sub_field_from_int(field: u128, board_space: BoardSpace) -> Field {
+        Field::from_bits((field >> (board_space.bit_index() * 9)) as u16)
+    }
+
+    pub const fn sub_field(&self, player: Player, sub_board_index: BoardSpace) -> Field {
+        match player {
+            Player::X => GameBoard::sub_field_from_int(self.x_field, sub_board_index),
+            Player::O => GameBoard::sub_field_from_int(self.o_field, sub_board_index),
+        }
+    }
+
+    const fn set_int_sub_field(field: &mut u128, sub_board_index: BoardSpace, sub_field: Field) {
+        let offset = sub_board_index.bit_index() * 9;
+        let sub_field_mask = !((Field::FILLED.bits() as u128) << offset);
+        let sub_field_bits = (sub_field.bits() as u128) << offset;
+        *field &= sub_field_mask;
+        *field |= sub_field_bits;
+    }
+
+    pub const fn sub_board(&self, sub_board_index: BoardSpace) -> SubBoard {
+        let x_field = self.sub_field(Player::X, sub_board_index);
+        let o_field = self.sub_field(Player::O, sub_board_index);
+        SubBoard::from_fields_unchecked(Player::X, x_field, o_field)
+    }
+
+    const fn update_sub_board_result(&mut self, sub_board_index: BoardSpace, sub_board: SubBoard) {
+        match sub_board.winner() {
+            Some(player) => self.results.set_space_played(sub_board_index, player),
+            None if sub_board.is_filled() => self.results.set_space_blocked(sub_board_index),
+            _ => self.results.set_space_empty(sub_board_index),
+        }
+    }
+
+    pub const fn set_sub_board(&mut self, sub_board_index: BoardSpace, sub_board: SubBoard) {
+        let x_field = sub_board.player_field(Player::X);
+        let o_field = sub_board.player_field(Player::O);
+        GameBoard::set_int_sub_field(&mut self.x_field, sub_board_index, x_field);
+        GameBoard::set_int_sub_field(&mut self.o_field, sub_board_index, o_field);
+        self.update_sub_board_result(sub_board_index, sub_board);
+    }
+
+    pub const fn set_space_played(&mut self, space: GameBoardSpace, player: Player) {
+        let sub_board_index = space.sub_board_index();
+        let sub_board_space = space.sub_board_space();
+        let mut sub_board = self.sub_board(sub_board_index);
+        sub_board.set_space_played(sub_board_space, player);
+        self.set_sub_board(sub_board_index, sub_board);
+    }
+
+    /// Assumes the space is empty and the sub-board is open.
+    pub(crate) const fn set_space_played_unchecked(
+        &mut self,
+        space: GameBoardSpace,
+        player: Player,
+    ) {
+        let field_mask = space.field_mask();
+        match player {
+            Player::X => self.x_field |= field_mask,
+            Player::O => self.o_field |= field_mask,
+        }
+        let sub_board_index = space.sub_board_index();
+        let sub_board = self.sub_board(sub_board_index);
+        if sub_board.is_winner(player) {
+            self.results.set_space_played(sub_board_index, player);
+        } else if sub_board.is_filled() {
+            self.results.set_space_blocked(sub_board_index);
+        }
+    }
+
+    pub const fn set_space_empty(&mut self, space: GameBoardSpace) {
+        let sub_board_index = space.sub_board_index();
+        let sub_board_space = space.sub_board_space();
+        let mut sub_board = self.sub_board(sub_board_index);
+        sub_board.set_space_empty(sub_board_space);
+        self.set_sub_board(sub_board_space, sub_board);
+    }
+
+    /// Return an iterator of the indices of all sub-boards with empty
+    /// spaces, along with the empty spaces in each.
+    ///
+    /// This includes spaces on sub boards which have been completed,
+    /// which are not playable under standard rules.
+    pub fn empty_spaces(&self) -> impl Iterator<Item = (BoardSpace, FieldSpaces)> {
+        // TODO improve with bit sets
+        BoardSpace::ALL.iter().filter_map(|sub_board_index| {
+            let sub_board = self.sub_board(*sub_board_index);
+            if sub_board.is_filled() {
+                None
+            } else {
+                Some((*sub_board_index, sub_board.unfilled_spaces()))
+            }
+        })
+    }
+
+    /// Return an iterator of the indices of all incomplete sub-boards,
+    /// along with the empty spaces in each.
+    ///
+    /// This is an iterator of all playable spaces, assuming the player may play anywhere.
+    pub fn playable_spaces(&self) -> impl Iterator<Item = (BoardSpace, FieldSpaces)> {
+        // TODO improve with bit sets
+        self.results().unfilled_spaces().map(|sub_board_index| {
+            let sub_board = self.sub_board(sub_board_index);
+            (sub_board_index, sub_board.unfilled_spaces())
+        })
+    }
+}
+
+impl Default for GameBoard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Set of flags for each of 81 game board spaces.
+pub struct GameBoardSpaces(u128);
+
+impl GameBoardSpaces {
+    pub const fn contains(self, space: GameBoardSpace) -> bool {
+        let mask = space.field_mask();
+        self.0 & mask == mask
+    }
+}
+
+impl Iterator for GameBoardSpaces {
+    type Item = GameBoardSpace;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.0 == 0 {
+            return None;
+        }
+        let bit_index = self.0.trailing_zeros();
+        let space = GameBoardSpace(bit_index as u8);
+        self.0 &= !space.field_mask();
+        Some(space)
     }
 }
