@@ -167,12 +167,12 @@ impl CellField {
 
     /// For each field, the cells outside the field which
     /// would complete a line if added to it.
-    const WINNING_MOVES_TABLE: [u16; CellField::COUNT] = {
+    const WINNING_CELLS_TABLE: [u16; CellField::COUNT] = {
         let mut table = [0; CellField::COUNT];
         let mut bits = 0;
         // For all bit combinations:
         while bits <= CellField::FILLED_BITS {
-            let mut moves = 0;
+            let mut cells = 0;
             let mut offset = 0;
             // For each cell:
             while offset < 9 {
@@ -180,11 +180,11 @@ impl CellField {
                 // If cell is empty and would create a winning field,
                 // cache as such.
                 if bits & mask == 0 && CellField(bits | mask).is_complete() {
-                    moves |= mask;
+                    cells |= mask;
                 }
                 offset += 1;
             }
-            table[bits as usize] = moves;
+            table[bits as usize] = cells;
             bits += 1;
         }
         table
@@ -291,6 +291,18 @@ impl CellField {
         CellField::COMPLETE_TABLE[self.0 as usize]
     }
 
+    /// The cells outside this field which would complete a line
+    /// if added to it. Does not account for cells that are
+    /// unavailable for other reasons (e.g. occupied by the opponent).
+    pub const fn winning_cells(self) -> CellField {
+        CellField(CellField::WINNING_CELLS_TABLE[self.0 as usize])
+    }
+
+    /// The number of cells set in the field.
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -300,7 +312,20 @@ impl CellField {
     }
 }
 
-impl Iterator for CellField {
+impl IntoIterator for CellField {
+    type Item = CellIndex;
+    type IntoIter = CellFieldIter;
+
+    fn into_iter(self) -> CellFieldIter {
+        CellFieldIter(self.0)
+    }
+}
+
+/// Iterator over the set cells of a [`CellField`], lowest index first.
+#[derive(Clone, Debug)]
+pub struct CellFieldIter(u16);
+
+impl Iterator for CellFieldIter {
     type Item = CellIndex;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -308,21 +333,18 @@ impl Iterator for CellField {
             return None;
         }
         let offset = self.0.trailing_zeros();
-        let cell_index = CellIndex(offset as u8);
-        self.0 &= !cell_index.field_mask();
-        Some(cell_index)
+        // Clear the lowest set bit.
+        self.0 &= self.0 - 1;
+        Some(CellIndex(offset as u8))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.len(), Some(self.len()))
+        let len = self.0.count_ones() as usize;
+        (len, Some(len))
     }
 }
 
-impl ExactSizeIterator for CellField {
-    fn len(&self) -> usize {
-        self.0.count_ones() as usize
-    }
-}
+impl ExactSizeIterator for CellFieldIter {}
 
 /// The state of a simple tic-tac-toe sub-board.
 ///
@@ -367,7 +389,7 @@ impl SubBoard {
     /// The X field and the O field must have no overlap
     /// (only one player can occupy each space). On error,
     /// the overlapping cells are returned in a field.
-    pub(crate) const fn try_from_xo_fields(
+    pub const fn try_from_xo_fields(
         x_field: CellField,
         o_field: CellField,
     ) -> Result<Self, CellField> {
@@ -389,7 +411,7 @@ impl SubBoard {
     /// The X field and the O field must have no overlap
     /// (only one player can occupy each space). On error,
     /// the overlapping cells are returned in a field.
-    pub(crate) const fn try_from_player_fields(
+    pub const fn try_from_player_fields(
         player_1: Player,
         field_1: CellField,
         field_2: CellField,
@@ -405,14 +427,9 @@ impl SubBoard {
     }
 
     pub const fn try_from_bits(bits: u32) -> Result<Self, CellField> {
-        let x_bits = bits as u16 & CellField::FILLED_BITS;
-        let o_bits = (bits >> SubBoard::O_FIELD_OFFSET) as u16;
-        let overlap = x_bits | o_bits;
-        if overlap != 0 {
-            return Err(CellField(overlap));
-        }
-
-        Ok(SubBoard(bits & 0b111111111_111111111))
+        let x_field = CellField::from_bits((bits >> SubBoard::X_FIELD_OFFSET) as u16);
+        let o_field = CellField::from_bits((bits >> SubBoard::O_FIELD_OFFSET) as u16);
+        SubBoard::try_from_xo_fields(x_field, o_field)
     }
 
     pub const fn from_player_matrix(players: [[Option<Player>; 3]; 3]) -> Self {
@@ -553,9 +570,8 @@ impl SubBoard {
     /// Note: if the game is already won, all spaces will be treated
     /// as a winning space.
     pub const fn player_winning_spaces(self, player: Player) -> CellField {
-        let player_bits = self.player_field(player).bits();
-        let winning_moves = CellField::WINNING_MOVES_TABLE[player_bits as usize];
-        CellField(winning_moves & !self.filled_cells().bits())
+        let winning_cells = self.player_field(player).winning_cells();
+        CellField(winning_cells.bits() & !self.filled_cells().bits())
     }
 }
 
@@ -629,7 +645,7 @@ impl ResultsBoard {
     /// The X field and the O field must have no overlap
     /// (only one player can occupy each space). On error,
     /// the overlapping cells are returned in a field.
-    pub(crate) const fn try_from_xo_fields(
+    pub const fn try_from_xo_fields(
         x_field: CellField,
         o_field: CellField,
         filled_field: Option<CellField>,
@@ -658,7 +674,7 @@ impl ResultsBoard {
     /// The X field and the O field must have no overlap
     /// (only one player can occupy each space). On error,
     /// the overlapping cells are returned in a field.
-    pub(crate) const fn try_from_player_fields(
+    pub const fn try_from_player_fields(
         player_1: Player,
         field_1: CellField,
         field_2: CellField,
@@ -693,7 +709,7 @@ impl ResultsBoard {
     }
 
     pub const fn o_field(self) -> CellField {
-        CellField((self.0 >> SubBoard::O_FIELD_OFFSET) as u16)
+        CellField((self.0 >> ResultsBoard::O_FIELD_OFFSET) as u16)
     }
 
     pub const fn player_field(self, player: Player) -> CellField {
@@ -850,9 +866,8 @@ impl ResultsBoard {
     /// Note: if the game is already won, all spaces will be treated
     /// as a winning space.
     pub const fn player_winning_spaces(self, player: Player) -> CellField {
-        let player_bits = self.player_field(player).bits();
-        let winning_moves = CellField::WINNING_MOVES_TABLE[player_bits as usize];
-        CellField(winning_moves & !self.filled_field().bits())
+        let winning_cells = self.player_field(player).winning_cells();
+        CellField(winning_cells.bits() & !self.filled_field().bits())
     }
 }
 
@@ -1045,12 +1060,30 @@ impl GameCellField {
         self.0 ^= cell_index.field_mask();
     }
 
+    /// The number of cells set in the field.
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
 }
 
-impl Iterator for GameCellField {
+impl IntoIterator for GameCellField {
+    type Item = GameCellIndex;
+    type IntoIter = GameCellFieldIter;
+
+    fn into_iter(self) -> GameCellFieldIter {
+        GameCellFieldIter(self.0)
+    }
+}
+
+/// Iterator over the set cells of a [`GameCellField`], lowest index first.
+#[derive(Clone, Debug)]
+pub struct GameCellFieldIter(u128);
+
+impl Iterator for GameCellFieldIter {
     type Item = GameCellIndex;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -1058,21 +1091,18 @@ impl Iterator for GameCellField {
             return None;
         }
         let bit_index = self.0.trailing_zeros();
-        let space = GameCellIndex(bit_index as u8);
-        self.0 &= !space.field_mask();
-        Some(space)
+        // Clear the lowest set bit.
+        self.0 &= self.0 - 1;
+        Some(GameCellIndex(bit_index as u8))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.len(), Some(self.len()))
+        let len = self.0.count_ones() as usize;
+        (len, Some(len))
     }
 }
 
-impl ExactSizeIterator for GameCellField {
-    fn len(&self) -> usize {
-        self.0.count_ones() as usize
-    }
-}
+impl ExactSizeIterator for GameCellFieldIter {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct GameBoard {
@@ -1189,12 +1219,14 @@ impl GameBoard {
         // Reverse and shift to build expanded bitfield in correct order.
         let mut sub_boards_bits = sub_boards_bits.reverse_bits() >> (16 - 9);
         let mut sub_boards_mask = 0;
-        while sub_boards_bits != 0 {
+        let mut i = 0;
+        while i < 9 {
             sub_boards_mask <<= 9;
             if sub_boards_bits & 1 == 1 {
                 sub_boards_mask |= CellField::FILLED_BITS as u128;
             }
             sub_boards_bits >>= 1;
+            i += 1;
         }
 
         GameCellField(empty_spaces & sub_boards_mask)
