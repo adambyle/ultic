@@ -11,6 +11,9 @@
 //!     result of each sub board (no winner, X, O, or cat). The result of this
 //!     determines the overall result.
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum Player {
@@ -19,6 +22,8 @@ pub enum Player {
 }
 
 impl Player {
+    pub const ALL: [Self; 2] = [Player::X, Player::O];
+
     pub const fn other(self) -> Self {
         match self {
             Player::X => Player::O,
@@ -87,9 +92,9 @@ impl CellIndex {
     }
 
     /// Derive the cell index from the bit offset into a cell field.
-    pub const fn try_from_field_offset(bit_index: u8) -> Option<Self> {
-        if bit_index < 9 {
-            Some(CellIndex(bit_index))
+    pub const fn try_from_field_offset(offset: u8) -> Option<Self> {
+        if offset < 9 {
+            Some(CellIndex(offset))
         } else {
             None
         }
