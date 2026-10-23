@@ -37,6 +37,12 @@ impl Player {
     }
 }
 
+impl Display for Player {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
 /// A row or column index (0-2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct LineIndex(u8);
@@ -142,6 +148,12 @@ impl CellIndex {
 impl Debug for CellIndex {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "r:{} c:{}", self.row().0, self.col().0)
+    }
+}
+
+impl Display for CellIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "row {} col {}", self.row().0 + 1, self.col().0 + 1)
     }
 }
 
@@ -343,6 +355,16 @@ impl Debug for CellField {
         let mid_line = (self.0 >> 3) & 0b111;
         let bot_line = self.0 & 0b111;
         write!(f, "{top_line:b}-{mid_line:b}-{bot_line:b}")
+    }
+}
+
+impl Display for CellField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let rev = self.0.reverse_bits();
+        let top_line = rev >> 13;
+        let mid_line = (rev >> 10) & 0b111;
+        let bot_line = (rev >> 7) & 0b111;
+        write!(f, "{top_line:b}\n{mid_line:b}\n{bot_line:b}\n")
     }
 }
 
@@ -628,12 +650,35 @@ impl Debug for SubBoard {
         }
         for (i, player) in players.iter().enumerate() {
             if let Some(player) = player {
-                write!(f, "{player:?}")?;
+                write!(f, "{player}")?;
             } else {
                 write!(f, ".")?;
             }
             if i == 2 || i == 5 {
                 write!(f, "-")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Display for SubBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut players = [None; 9];
+        for x_cell in self.x_field() {
+            players[x_cell.0 as usize] = Some(Player::X);
+        }
+        for o_cell in self.o_field() {
+            players[o_cell.0 as usize] = Some(Player::O);
+        }
+        for (i, player) in players.iter().enumerate() {
+            if let Some(player) = player {
+                write!(f, "{player}")?;
+            } else {
+                write!(f, ".")?;
+            }
+            if (i + 1) % 3 == 0 {
+                writeln!(f)?;
             }
         }
         Ok(())
@@ -972,6 +1017,82 @@ impl Debug for ResultsBoard {
     }
 }
 
+impl Display for ResultsBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[derive(Clone, Copy)]
+        enum Result {
+            None,
+            Cat,
+            Player(Player),
+        }
+
+        let mut results = [Result::None; 9];
+        for c_cell in self.filled_field() {
+            results[c_cell.0 as usize] = Result::Cat;
+        }
+        // X and O may overwrite cat cells.
+        for x_cell in self.x_field() {
+            results[x_cell.0 as usize] = Result::Player(Player::X);
+        }
+        for o_cell in self.o_field() {
+            results[o_cell.0 as usize] = Result::Player(Player::O);
+        }
+        for (i, result) in results.iter().enumerate() {
+            match result {
+                Result::None => write!(f, "."),
+                Result::Cat => write!(f, "C"),
+                Result::Player(player) => write!(f, "{player:?}"),
+            }?;
+            if (i + 1) % 3 == 0 {
+                writeln!(f)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A row or column index on the larger game board (0-8).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct GameLineIndex(u8);
+
+impl GameLineIndex {
+    pub const ALL: [Self; 9] = [
+        GameLineIndex(0),
+        GameLineIndex(1),
+        GameLineIndex(2),
+        GameLineIndex(3),
+        GameLineIndex(4),
+        GameLineIndex(5),
+        GameLineIndex(6),
+        GameLineIndex(7),
+        GameLineIndex(8),
+    ];
+
+    pub const fn from_board_cell_indices(board_index: LineIndex, cell_index: LineIndex) -> Self {
+        GameLineIndex(board_index.0 * 3 + cell_index.0)
+    }
+
+    pub const fn board_index(self) -> LineIndex {
+        LineIndex(self.0 / 3)
+    }
+
+    pub const fn cell_index(self) -> LineIndex {
+        LineIndex(self.0 % 3)
+    }
+
+    pub const fn try_from_value(value: u8) -> Option<Self> {
+        if value < 9 {
+            Some(GameLineIndex(value))
+        } else {
+            None
+        }
+    }
+
+    pub const fn value(self) -> u8 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GameCellIndex(u8);
 
@@ -988,6 +1109,20 @@ impl GameCellIndex {
         CellIndex(self.0 % 9)
     }
 
+    pub const fn from_row_col(row: GameLineIndex, col: GameLineIndex) -> Self {
+        let sub_board_index = CellIndex::from_row_col(row.board_index(), col.board_index());
+        let sub_cell_index = CellIndex::from_row_col(row.cell_index(), col.cell_index());
+        GameCellIndex::from_sub_indices(sub_board_index, sub_cell_index)
+    }
+
+    pub const fn row(self) -> GameLineIndex {
+        GameLineIndex(self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0)
+    }
+
+    pub const fn col(self) -> GameLineIndex {
+        GameLineIndex(self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0)
+    }
+
     pub const fn field_offset(self) -> u8 {
         self.0
     }
@@ -1002,6 +1137,14 @@ impl Debug for GameCellIndex {
         let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0;
         let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0;
         write!(f, "r:{row} c:{col}")
+    }
+}
+
+impl Display for GameCellIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0 + 1;
+        let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0 + 1;
+        write!(f, "row {row} col {col}")
     }
 }
 
@@ -1190,6 +1333,25 @@ impl Debug for GameCellField {
             write!(f, "{sub_field:?}")?;
             if offset != 8 {
                 write!(f, " - ")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Display for GameCellField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for row in GameLineIndex::ALL {
+            for col in GameLineIndex::ALL {
+                let cell_index = GameCellIndex::from_row_col(row, col);
+                let symbol = if self.cell(cell_index) { "1" } else { "0" };
+                write!(f, "{symbol}")?;
+                if col.0 == 2 || col.0 == 5 {
+                    write!(f, " ")?;
+                }
+            }
+            if row.0 == 2 || row.0 == 5 {
+                writeln!(f)?;
             }
         }
         Ok(())
@@ -1399,6 +1561,27 @@ impl Debug for GameBoard {
     }
 }
 
+impl Display for GameBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for row in GameLineIndex::ALL {
+            for col in GameLineIndex::ALL {
+                let cell_index = GameCellIndex::from_row_col(row, col);
+                match self.cell_player(cell_index) {
+                    Some(player) => write!(f, "{player}"),
+                    None => write!(f, "."),
+                }?;
+                if col.0 == 2 || col.0 == 5 {
+                    write!(f, " ")?;
+                }
+            }
+            if row.0 == 2 || row.0 == 5 {
+                writeln!(f)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Error returned when a player is required to play in
 /// a filled sub-board.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1545,6 +1728,10 @@ impl GameState {
         Ok(())
     }
 
+    pub const fn cell_player(&self, cell_index: GameCellIndex) -> Option<Player> {
+        self.board.cell_player(cell_index)
+    }
+
     pub const fn is_cell_open(&self, cell_index: GameCellIndex) -> bool {
         self.board.is_cell_open(cell_index)
     }
@@ -1623,5 +1810,61 @@ impl GameState {
 impl Default for GameState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl Display for GameState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // An outline of colon : characters around the
+        // sub board that must be played in.
+        let sub_board_row = self.required_sub_board.map(|sb| sb.row().0);
+        let sub_board_col = self.required_sub_board.map(|sb| sb.col().0);
+
+        let horizontal_border = match sub_board_col {
+            Some(0) => ":::::        ",
+            Some(1) => "    :::::    ",
+            Some(2) => "        :::::",
+            _ => "",
+        };
+
+        if sub_board_row == Some(0) {
+            writeln!(f, "{horizontal_border}")?;
+        } else {
+            writeln!(f)?;
+        }
+        for row in GameLineIndex::ALL {
+            let draw_border = if let Some(sub_board_row) = sub_board_row
+                && row.0 >= sub_board_row * 3
+                && row.0 < (sub_board_row + 1) * 3
+            {
+                true
+            } else {
+                false
+            };
+
+            for col in GameLineIndex::ALL {
+                if draw_border {
+                    write!(f, ":")?;
+                } else {
+                    write!(f, " ")?;
+                }
+                let cell_index = GameCellIndex::from_row_col(row, col);
+                match self.cell_player(cell_index) {
+                    Some(player) => write!(f, "{player}"),
+                    None => write!(f, "."),
+                }?;
+                if (col.0 + 1) % 3 == 0 {
+                    write!(f, " ")?;
+                }
+            }
+            if (row.0 + 1) % 3 == 0 {
+                if draw_border {
+                    writeln!(f, "{horizontal_border}")?;
+                } else {
+                    writeln!(f)?;
+                }
+            }
+        }
+        Ok(())
     }
 }
