@@ -989,7 +989,7 @@ impl GameCellIndex {
 }
 
 /// An 81-bit field representing all of a player's occupied cells.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GameCellField(u128);
 
 impl GameCellField {
@@ -1162,6 +1162,20 @@ impl IntoIterator for GameCellField {
 
     fn into_iter(self) -> GameCellFieldIter {
         GameCellFieldIter(self.0)
+    }
+}
+
+impl Debug for GameCellField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for offset in 0..9 {
+            let sub_board_index = CellIndex(offset);
+            let sub_field = self.sub_field(sub_board_index);
+            write!(f, "{sub_field:?}")?;
+            if offset != 8 {
+                write!(f, " - ")?;
+            }
+        }
+        Ok(())
     }
 }
 
