@@ -373,7 +373,7 @@ impl ExactSizeIterator for CellFieldIter {}
 
 /// Error returned when the same bit is set
 /// in the X and O field.
-#[derive(Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct PlayerOverlapError(pub CellIndex);
 
 impl Display for PlayerOverlapError {
@@ -513,22 +513,22 @@ impl SubBoard {
         CellField::from_bits(bits)
     }
 
-    pub const fn is_cell_occupied(self, space: CellIndex) -> bool {
-        self.filled_cells().cell(space)
+    pub const fn is_cell_occupied(self, cell_index: CellIndex) -> bool {
+        self.filled_cells().cell(cell_index)
     }
 
-    pub const fn is_cell_empty(self, space: CellIndex) -> bool {
-        !self.is_cell_occupied(space)
+    pub const fn is_cell_empty(self, cell_index: CellIndex) -> bool {
+        !self.is_cell_occupied(cell_index)
     }
 
-    pub const fn is_cell_occupied_by(self, space: CellIndex, player: Player) -> bool {
-        self.player_field(player).cell(space)
+    pub const fn is_cell_occupied_by(self, cell_index: CellIndex, player: Player) -> bool {
+        self.player_field(player).cell(cell_index)
     }
 
-    pub const fn cell_player(self, space: CellIndex) -> Option<Player> {
-        if self.is_cell_occupied_by(space, Player::X) {
+    pub const fn cell_player(self, cell_index: CellIndex) -> Option<Player> {
+        if self.is_cell_occupied_by(cell_index, Player::X) {
             Some(Player::X)
-        } else if self.is_cell_occupied_by(space, Player::O) {
+        } else if self.is_cell_occupied_by(cell_index, Player::O) {
             Some(Player::O)
         } else {
             None
@@ -972,7 +972,7 @@ impl Debug for ResultsBoard {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GameCellIndex(u8);
 
 impl GameCellIndex {
@@ -994,6 +994,14 @@ impl GameCellIndex {
 
     pub(crate) const fn field_mask(self) -> u128 {
         1 << self.0
+    }
+}
+
+impl Debug for GameCellIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0;
+        let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0;
+        write!(f, "r:{row} c:{col}")
     }
 }
 
@@ -1316,11 +1324,40 @@ impl GameBoard {
         GameCellField::from_bits(!(self.x_field.0 | self.o_field.0))
     }
 
-    /// Return an iterator of the indices of all incomplete sub-boards,
-    /// along with the empty spaces in each.
-    ///
-    /// This is an iterator of all playable spaces, assuming the player may play anywhere.
-    pub const fn playable_cells(&self) -> GameCellField {
+    pub const fn is_cell_occupied(self, cell_index: GameCellIndex) -> bool {
+        self.filled_cells().cell(cell_index)
+    }
+
+    /// Whether the cell is not occupied by either player, discounting
+    /// whether the corresponding sub-board is open.
+    pub const fn is_cell_unoccupied(self, cell_index: GameCellIndex) -> bool {
+        !self.is_cell_occupied(cell_index)
+    }
+
+    /// Whether the cell is open and legal to play in; that is,
+    /// the sub-board is open.
+    pub const fn is_cell_open(self, cell_index: GameCellIndex) -> bool {
+        self.results.is_cell_empty(cell_index.sub_board_index())
+            && self.is_cell_unoccupied(cell_index)
+    }
+
+    pub const fn is_cell_occupied_by(self, cell_index: GameCellIndex, player: Player) -> bool {
+        self.player_field(player).cell(cell_index)
+    }
+
+    pub const fn cell_player(self, cell_index: GameCellIndex) -> Option<Player> {
+        if self.is_cell_occupied_by(cell_index, Player::X) {
+            Some(Player::X)
+        } else if self.is_cell_occupied_by(cell_index, Player::O) {
+            Some(Player::O)
+        } else {
+            None
+        }
+    }
+
+    /// Returns a field of all playable cells, assuming the player may play anywhere.
+    /// That is, this returns all open cells in open sub-boards.
+    pub const fn open_cells(&self) -> GameCellField {
         let empty_spaces = !(self.x_field.0 | self.o_field.0);
 
         // Expand the open boards bits.
@@ -1364,10 +1401,10 @@ impl Debug for GameBoard {
 
 /// Error returned when a player is required to play in
 /// a filled sub-board.
-#[derive(Debug)]
-pub struct SubBoardFilledError(pub CellIndex);
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SubBoardClosedError(pub CellIndex);
 
-impl Display for SubBoardFilledError {
+impl Display for SubBoardClosedError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -1377,7 +1414,29 @@ impl Display for SubBoardFilledError {
     }
 }
 
-impl Error for SubBoardFilledError {}
+impl Error for SubBoardClosedError {}
+
+#[derive(Debug)]
+pub enum PlayCellError {
+    Occupied(GameCellIndex),
+    SubBoard {
+        played: CellIndex,
+        required: CellIndex,
+    },
+}
+
+impl Display for PlayCellError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PlayCellError::Occupied(index) => write!(f, "cell {index:?} is occupied"),
+            PlayCellError::SubBoard { played, required } => {
+                write!(f, "must play in sub-board {required:?}, not {played:?}")
+            }
+        }
+    }
+}
+
+impl Error for PlayCellError {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct GameState {
@@ -1395,8 +1454,52 @@ impl GameState {
         }
     }
 
+    pub const fn next_turn(&mut self) {
+        self.turn = self.turn.other()
+    }
+
     pub const fn board(&self) -> &GameBoard {
         &self.board
+    }
+
+    pub const fn is_sub_board_open(&self, sub_board_index: CellIndex) -> bool {
+        self.board.results.is_cell_empty(sub_board_index)
+    }
+
+    pub const fn is_sub_board_closed(&self, sub_board_index: CellIndex) -> bool {
+        self.board.results.is_cell_filled(sub_board_index)
+    }
+
+    pub const fn is_sub_board_cat(&self, sub_board_index: CellIndex) -> bool {
+        self.board.results.is_cell_blocked(sub_board_index)
+    }
+
+    pub const fn closed_sub_boards(&self) -> CellField {
+        self.board.results.filled_field().inverse()
+    }
+
+    pub const fn open_sub_boards(&self) -> CellField {
+        self.board.results.filled_field().inverse()
+    }
+
+    pub const fn is_winner(&self, player: Player) -> bool {
+        self.board.results.is_winner(player)
+    }
+
+    pub const fn winner(&self) -> Option<Player> {
+        self.board.results.winner()
+    }
+
+    pub const fn is_cat(&self) -> bool {
+        self.board.results.is_cat()
+    }
+
+    pub const fn player_can_win(self, player: Player) -> bool {
+        self.board.results.player_can_win(player)
+    }
+
+    pub const fn game_over(&self) -> bool {
+        self.winner().is_some() || self.is_cat()
     }
 
     /// Overwrite the game board for this game state.
@@ -1410,7 +1513,7 @@ impl GameState {
             // No adjustment needed.
             return;
         };
-        if self.board.sub_board(sub_board_index).is_filled() {
+        if self.is_sub_board_closed(sub_board_index) {
             self.required_sub_board = None;
         }
     }
@@ -1431,15 +1534,89 @@ impl GameState {
     pub const fn set_required_sub_board(
         &mut self,
         sub_board_index: Option<CellIndex>,
-    ) -> Result<(), SubBoardFilledError> {
+    ) -> Result<(), SubBoardClosedError> {
         if let Some(sub_board_index) = sub_board_index
-            && self.board.sub_board(sub_board_index).is_filled()
+            && self.is_sub_board_closed(sub_board_index)
         {
-            return Err(SubBoardFilledError(sub_board_index));
+            return Err(SubBoardClosedError(sub_board_index));
         }
 
         self.required_sub_board = sub_board_index;
         Ok(())
+    }
+
+    pub const fn is_cell_open(&self, cell_index: GameCellIndex) -> bool {
+        self.board.is_cell_open(cell_index)
+    }
+
+    pub const fn is_cell_legal(&self, cell_index: GameCellIndex) -> bool {
+        if let Some(required_sub_board) = self.required_sub_board {
+            cell_index.sub_board_index().0 == required_sub_board.0
+                && self.board.is_cell_unoccupied(cell_index)
+        } else {
+            self.is_cell_open(cell_index)
+        }
+    }
+
+    /// Returns a field of all playable cells, assuming the player may play anywhere.
+    /// That is, this returns all open cells in open sub-boards.
+    pub const fn open_cells(&self) -> GameCellField {
+        self.board.open_cells()
+    }
+
+    /// Returns a field of all legally playable cells, based on the required sub-board.
+    pub const fn legal_cells(&self) -> GameCellField {
+        let Some(required_sub_board) = self.required_sub_board else {
+            return self.open_cells();
+        };
+
+        let sub_board = self.board.sub_board(required_sub_board);
+        let open_cells_bits = sub_board.filled_cells().inverse().0 as u128;
+
+        GameCellField(open_cells_bits << (required_sub_board.0 * 9))
+    }
+
+    /// Fills a cell on the game board. Automatically adjust the next required sub-board
+    /// and advances the turn.
+    ///
+    /// Assumes the specified cell is empty and the sub-board is open. It is safe to call
+    /// this function with any game cell in the field [`legal_cells`](Self::legal_cells).
+    pub const fn play_cell_unchecked(&mut self, cell_index: GameCellIndex) {
+        self.board.set_cell_played_unchecked(cell_index, self.turn);
+        let next_sub_board = cell_index.sub_cell_index();
+        self.required_sub_board = if self.is_sub_board_closed(next_sub_board) {
+            None
+        } else {
+            Some(next_sub_board)
+        };
+        self.next_turn();
+    }
+
+    /// Fills a cell on the game board. Automatically adjust the next required sub-board.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the move is invalid based on the cell being occupied or
+    /// the cell not being in the required sub-board.
+    pub const fn play_cell(&mut self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+        if self.is_cell_legal(cell_index) {
+            self.play_cell_unchecked(cell_index);
+            return Ok(());
+        }
+
+        // Determine cause of illegal cell.
+        let played_sub_board = cell_index.sub_board_index();
+        let err = if let Some(required_sub_board) = self.required_sub_board
+            && played_sub_board.0 != required_sub_board.0
+        {
+            PlayCellError::SubBoard {
+                played: played_sub_board,
+                required: required_sub_board,
+            }
+        } else {
+            PlayCellError::Occupied(cell_index)
+        };
+        Err(err)
     }
 }
 
