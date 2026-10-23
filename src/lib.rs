@@ -11,7 +11,10 @@
 //!     result of each sub board (no winner, X, O, or cat). The result of this
 //!     determines the overall result.
 
-use std::fmt::Debug;
+use std::{
+    error::Error,
+    fmt::{Debug, Display},
+};
 
 #[cfg(test)]
 mod tests;
@@ -368,6 +371,19 @@ impl Iterator for CellFieldIter {
 
 impl ExactSizeIterator for CellFieldIter {}
 
+/// Error returned when the same bit is set
+/// in the X and O field.
+#[derive(Debug)]
+pub struct PlayerOverlapError(pub CellIndex);
+
+impl Display for PlayerOverlapError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "both x and o bits set for cell {:?}", self.0)
+    }
+}
+
+impl Error for PlayerOverlapError {}
+
 /// The state of a simple tic-tac-toe sub-board.
 ///
 /// Represented by 2 packed 9-bit fields.
@@ -414,10 +430,12 @@ impl SubBoard {
     pub const fn try_from_xo_fields(
         x_field: CellField,
         o_field: CellField,
-    ) -> Result<Self, CellField> {
+    ) -> Result<Self, PlayerOverlapError> {
         let overlap = x_field.bits() & o_field.bits();
         if overlap != 0 {
-            return Err(CellField(overlap));
+            return Err(PlayerOverlapError(
+                CellIndex(overlap.trailing_zeros() as u8),
+            ));
         }
 
         Ok(SubBoard::from_xo_fields_unchecked(x_field, o_field))
@@ -437,18 +455,14 @@ impl SubBoard {
         player_1: Player,
         field_1: CellField,
         field_2: CellField,
-    ) -> Result<Self, CellField> {
-        let overlap = field_1.bits() & field_2.bits();
-        if overlap != 0 {
-            return Err(CellField(overlap));
+    ) -> Result<Self, PlayerOverlapError> {
+        match player_1 {
+            Player::X => SubBoard::try_from_xo_fields(field_1, field_2),
+            Player::O => SubBoard::try_from_xo_fields(field_2, field_1),
         }
-
-        Ok(SubBoard::from_player_fields_unchecked(
-            player_1, field_1, field_2,
-        ))
     }
 
-    pub const fn try_from_bits(bits: u32) -> Result<Self, CellField> {
+    pub const fn try_from_bits(bits: u32) -> Result<Self, PlayerOverlapError> {
         let x_field = CellField::from_bits((bits >> SubBoard::X_FIELD_OFFSET) as u16);
         let o_field = CellField::from_bits((bits >> SubBoard::O_FIELD_OFFSET) as u16);
         SubBoard::try_from_xo_fields(x_field, o_field)
@@ -694,10 +708,12 @@ impl ResultsBoard {
         x_field: CellField,
         o_field: CellField,
         filled_field: Option<CellField>,
-    ) -> Result<Self, CellField> {
+    ) -> Result<Self, PlayerOverlapError> {
         let overlap = x_field.bits() & o_field.bits();
         if overlap != 0 {
-            return Err(CellField(overlap));
+            return Err(PlayerOverlapError(
+                CellIndex(overlap.trailing_zeros() as u8),
+            ));
         }
 
         Ok(ResultsBoard::from_xo_fields_unchecked(
@@ -724,21 +740,14 @@ impl ResultsBoard {
         field_1: CellField,
         field_2: CellField,
         filled_field: Option<CellField>,
-    ) -> Result<Self, CellField> {
-        let overlap = field_1.bits() & field_2.bits();
-        if overlap != 0 {
-            return Err(CellField(overlap));
+    ) -> Result<Self, PlayerOverlapError> {
+        match player_1 {
+            Player::X => ResultsBoard::try_from_xo_fields(field_1, field_2, filled_field),
+            Player::O => ResultsBoard::try_from_xo_fields(field_2, field_1, filled_field),
         }
-
-        Ok(ResultsBoard::from_player_fields_unchecked(
-            player_1,
-            field_1,
-            field_2,
-            filled_field,
-        ))
     }
 
-    pub const fn try_from_bits(bits: u32) -> Result<Self, CellField> {
+    pub const fn try_from_bits(bits: u32) -> Result<Self, PlayerOverlapError> {
         let x_field = CellField::from_bits(bits as u16);
         let o_field = CellField::from_bits((bits >> ResultsBoard::O_FIELD_OFFSET) as u16);
         let filled_field = CellField::from_bits((bits >> ResultsBoard::FILLED_FIELD_OFFSET) as u16);
@@ -1353,6 +1362,23 @@ impl Debug for GameBoard {
     }
 }
 
+/// Error returned when a player is required to play in
+/// a filled sub-board.
+#[derive(Debug)]
+pub struct SubBoardFilledError(pub CellIndex);
+
+impl Display for SubBoardFilledError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "sub-board {:?} is filled and cannot be played in",
+            self.0
+        )
+    }
+}
+
+impl Error for SubBoardFilledError {}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct GameState {
     board: GameBoard,
@@ -1405,11 +1431,11 @@ impl GameState {
     pub const fn set_required_sub_board(
         &mut self,
         sub_board_index: Option<CellIndex>,
-    ) -> Result<(), ()> {
+    ) -> Result<(), SubBoardFilledError> {
         if let Some(sub_board_index) = sub_board_index
             && self.board.sub_board(sub_board_index).is_filled()
         {
-            return Err(());
+            return Err(SubBoardFilledError(sub_board_index));
         }
 
         self.required_sub_board = sub_board_index;
