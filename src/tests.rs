@@ -345,3 +345,302 @@ fn cell_field_winning_cells() {
         }
     }
 }
+
+#[test]
+fn sub_board_xo_fields_round_trip() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Bit overlap invalid.
+            if x_bits & o_bits != 0 {
+                continue;
+            }
+
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let sub_board = SubBoard::from_xo_fields_unchecked(x_field, o_field);
+            assert_eq!(sub_board.x_field(), x_field);
+            assert_eq!(sub_board.o_field(), o_field);
+        }
+    }
+}
+
+#[test]
+fn sub_board_player_fields_eq_xo_fields() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Bit overlap invalid.
+            if x_bits & o_bits != 0 {
+                continue;
+            }
+
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+
+            assert_eq!(
+                SubBoard::from_xo_fields_unchecked(x_field, o_field),
+                SubBoard::from_player_fields_unchecked(Player::X, x_field, o_field)
+            );
+            assert_eq!(
+                SubBoard::from_xo_fields_unchecked(x_field, o_field),
+                SubBoard::from_player_fields_unchecked(Player::O, o_field, x_field)
+            );
+        }
+    }
+}
+
+#[test]
+fn sub_board_reject_overlapping_fields() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let result_xo = SubBoard::try_from_xo_fields(x_field, o_field);
+            let result_px = SubBoard::try_from_player_fields(Player::X, x_field, o_field);
+            let result_po = SubBoard::try_from_player_fields(Player::O, o_field, x_field);
+
+            if x_bits & o_bits == 0 {
+                // No overlap; ok.
+                assert!(result_xo.is_ok());
+                assert!(result_px.is_ok());
+                assert!(result_po.is_ok());
+            } else {
+                // Overlap; err.
+                assert!(result_xo.is_err());
+                assert!(result_px.is_err());
+                assert!(result_po.is_err());
+            }
+        }
+    }
+}
+
+#[test]
+fn sub_board_reject_invalid_bits() {
+    for bits in 0..(1 << 18) {
+        // Only condition for valid sub-board bits:
+        // X and O field bits cannot overlap.
+        let x_bits = bits & 0b111_111_111;
+        let o_bits = bits >> 9;
+        let result = SubBoard::try_from_bits(bits);
+
+        let overlap = x_bits & o_bits;
+        if let Ok(sub_board) = result {
+            assert_eq!(overlap, 0);
+            assert_eq!(sub_board.x_field().0, x_bits as u16);
+            assert_eq!(sub_board.o_field().0, o_bits as u16);
+        } else {
+            assert_ne!(overlap, 0);
+        }
+    }
+}
+
+#[test]
+fn sub_board_player_matrix_round_trip() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            let player_matrix = sub_board.to_player_matrix();
+            let from_matrix = SubBoard::from_player_matrix(player_matrix);
+            assert_eq!(sub_board, from_matrix);
+        }
+    }
+}
+
+#[test]
+fn sub_board_player_matrix_from_bits() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            // Correctness of these functions verified in another test.
+            let player_matrix = sub_board.to_player_matrix();
+            let x_bool_matrix = x_field.to_bool_matrix();
+            let o_bool_matrix = o_field.to_bool_matrix();
+
+            // Compare player matrix to bool matrices.
+            for row in 0..3 {
+                for col in 0..3 {
+                    let x = x_bool_matrix[row][col];
+                    let o = o_bool_matrix[row][col];
+                    let p = player_matrix[row][col];
+                    match p {
+                        None => assert!(!x && !o),
+                        Some(Player::X) => assert!(x && !o),
+                        Some(Player::O) => assert!(!x && o),
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sub_board_variable_player_field() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            assert_eq!(sub_board.player_field(Player::X), x_field);
+            assert_eq!(sub_board.player_field(Player::O), o_field);
+        }
+    }
+}
+
+#[test]
+fn sub_board_filled_cells() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            let filled_bits = x_bits | o_bits;
+            assert_eq!(sub_board.filled_cells().0, filled_bits);
+        }
+    }
+}
+
+#[test]
+fn sub_board_unfilled_cells() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            let unfilled_bits = !(x_bits | o_bits) & CellField::FILLED_BITS;
+            assert_eq!(sub_board.unfilled_cells().0, unfilled_bits);
+        }
+    }
+}
+
+#[test]
+fn sub_board_cell_occupancy() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            for offset in 0..9 {
+                // Manual offset/mask check.
+                let cell_index = CellIndex(offset);
+                let mask = 1 << offset;
+                let is_x = x_bits & mask != 0;
+                let is_o = o_bits & mask != 0;
+
+                if is_x {
+                    assert!(sub_board.is_cell_occupied(cell_index));
+                    assert!(!sub_board.is_cell_empty(cell_index));
+                    assert!(sub_board.is_cell_occupied_by(cell_index, Player::X));
+                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::O));
+                    assert!(sub_board.cell_player(cell_index) == Some(Player::X));
+                } else if is_o {
+                    assert!(sub_board.is_cell_occupied(cell_index));
+                    assert!(!sub_board.is_cell_empty(cell_index));
+                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::X));
+                    assert!(sub_board.is_cell_occupied_by(cell_index, Player::O));
+                    assert!(sub_board.cell_player(cell_index) == Some(Player::O));
+                } else {
+                    assert!(!sub_board.is_cell_occupied(cell_index));
+                    assert!(sub_board.is_cell_empty(cell_index));
+                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::X));
+                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::O));
+                    assert!(sub_board.cell_player(cell_index).is_none());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn sub_board_set_field() {
+    for field_bits in 0..=CellField::FILLED_BITS {
+        for player in Player::ALL {
+            let field = CellField(field_bits);
+
+            // Completely zero out other field.
+            let mut sub_board =
+                SubBoard::from_player_fields_unchecked(player, field, CellField::EMPTY);
+            sub_board.set_player_field(player.other(), field);
+            assert_eq!(sub_board.player_field(player), CellField::EMPTY);
+            assert_eq!(sub_board.player_field(player.other()), field);
+            assert_eq!(sub_board.filled_cells(), field);
+
+            // Zero out part of other field.
+            let mut sub_board =
+                SubBoard::from_player_fields_unchecked(player, CellField::FILLED, CellField::EMPTY);
+            sub_board.set_player_field(player.other(), field);
+            assert_eq!(sub_board.player_field(player), field.inverse());
+            assert_eq!(sub_board.player_field(player.other()), field);
+            assert_eq!(sub_board.filled_cells(), CellField::FILLED);
+
+            // Complementary fields create filled sub board.
+            let mut sub_board =
+                SubBoard::from_player_fields_unchecked(player, field, CellField::EMPTY);
+            sub_board.set_player_field(player.other(), field.inverse());
+            assert_eq!(sub_board.player_field(player), field);
+            assert_eq!(sub_board.player_field(player.other()), field.inverse());
+            assert_eq!(sub_board.filled_cells(), CellField::FILLED);
+        }
+    }
+}
+
+#[test]
+fn sub_board_set_cell_played() {
+    todo!();
+}
+
+#[test]
+fn sub_board_set_cell_empty() {
+    todo!();
+}
+
+#[test]
+fn sub_board_is_filled() {
+    for x_bits in 0..=CellField::FILLED_BITS {
+        for o_bits in 0..=CellField::FILLED_BITS {
+            // Only valid boards tested.
+            let x_field = CellField(x_bits);
+            let o_field = CellField(o_bits);
+            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+                continue;
+            };
+
+            if x_bits | o_bits == 0b111_111_111 {
+                assert!(sub_board.is_filled());
+                assert!(!sub_board.is_empty());
+            } else if x_bits | o_bits == 0 {
+                assert!(!sub_board.is_filled());
+                assert!(sub_board.is_empty());
+            } else {
+                assert!(!sub_board.is_filled());
+                assert!(!sub_board.is_empty());
+            }
+        }
+    }
+}

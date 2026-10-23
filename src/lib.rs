@@ -11,6 +11,8 @@
 //!     result of each sub board (no winner, X, O, or cat). The result of this
 //!     determines the overall result.
 
+use std::fmt::Debug;
+
 #[cfg(test)]
 mod tests;
 
@@ -57,7 +59,7 @@ impl LineIndex {
 }
 
 /// An index into a 3x3 game board.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellIndex(u8);
 
 impl CellIndex {
@@ -134,9 +136,15 @@ impl CellIndex {
     }
 }
 
+impl Debug for CellIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "r:{} c:{}", self.row().0, self.col().0)
+    }
+}
+
 /// 9-bit representation of player-agnostic board state
 /// (1=filled, 0=unfilled).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CellField(u16);
 
 impl CellField {
@@ -326,6 +334,15 @@ impl IntoIterator for CellField {
     }
 }
 
+impl Debug for CellField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let top_line = self.0 >> 6;
+        let mid_line = (self.0 >> 3) & 0b111;
+        let bot_line = self.0 & 0b111;
+        write!(f, "{top_line:b}-{mid_line:b}-{bot_line:b}")
+    }
+}
+
 /// Iterator over the set cells of a [`CellField`], lowest index first.
 #[derive(Clone, Debug)]
 pub struct CellFieldIter(u16);
@@ -354,7 +371,7 @@ impl ExactSizeIterator for CellFieldIter {}
 /// The state of a simple tic-tac-toe sub-board.
 ///
 /// Represented by 2 packed 9-bit fields.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SubBoard(u32);
 
 impl SubBoard {
@@ -460,7 +477,7 @@ impl SubBoard {
     }
 
     pub const fn x_field(self) -> CellField {
-        CellField(self.0 as u16)
+        CellField::from_bits(self.0 as u16)
     }
 
     pub const fn o_field(self) -> CellField {
@@ -586,13 +603,36 @@ impl Default for SubBoard {
     }
 }
 
+impl Debug for SubBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut players = [None; 9];
+        for x_cell in self.x_field() {
+            players[x_cell.0 as usize] = Some(Player::X);
+        }
+        for o_cell in self.o_field() {
+            players[o_cell.0 as usize] = Some(Player::O);
+        }
+        for (i, player) in players.iter().enumerate() {
+            if let Some(player) = player {
+                write!(f, "{player:?}")?;
+            } else {
+                write!(f, ".")?;
+            }
+            if i == 2 || i == 5 {
+                write!(f, "-")?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The state of a game board representing the results
 /// of 9 sub-boards.
 ///
 /// Represented by 3 packed 9-bit fields. The third field
 /// is the "filled" field, which is used to represent
 /// cat game states for the ultimate tic-tac-toe board.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ResultsBoard(u32);
 
 impl ResultsBoard {
@@ -725,6 +765,13 @@ impl ResultsBoard {
     pub const fn filled_field(self) -> CellField {
         let bits = self.0 >> ResultsBoard::FILLED_FIELD_OFFSET;
         CellField::from_bits(bits as u16)
+    }
+
+    pub const fn blocked_cells(self) -> CellField {
+        let mut blocked = self.filled_field();
+        blocked.0 &= !(self.x_field().0);
+        blocked.0 &= !(self.o_field().0);
+        blocked
     }
 
     pub const fn is_cell_filled(self, space: CellIndex) -> bool {
@@ -879,6 +926,40 @@ impl ResultsBoard {
 impl Default for ResultsBoard {
     fn default() -> Self {
         Self::EMPTY
+    }
+}
+
+impl Debug for ResultsBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        #[derive(Clone, Copy)]
+        enum Result {
+            None,
+            Cat,
+            Player(Player),
+        }
+
+        let mut results = [Result::None; 9];
+        for c_cell in self.filled_field() {
+            results[c_cell.0 as usize] = Result::Cat;
+        }
+        // X and O may overwrite cat cells.
+        for x_cell in self.x_field() {
+            results[x_cell.0 as usize] = Result::Player(Player::X);
+        }
+        for o_cell in self.o_field() {
+            results[o_cell.0 as usize] = Result::Player(Player::O);
+        }
+        for (i, result) in results.iter().enumerate() {
+            match result {
+                Result::None => write!(f, "."),
+                Result::Cat => write!(f, "C"),
+                Result::Player(player) => write!(f, "{player:?}"),
+            }?;
+            if i == 2 || i == 5 {
+                write!(f, "-")?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1109,7 +1190,7 @@ impl Iterator for GameCellFieldIter {
 
 impl ExactSizeIterator for GameCellFieldIter {}
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GameBoard {
     results: ResultsBoard,
     x_field: GameCellField,
@@ -1239,6 +1320,90 @@ impl GameBoard {
 }
 
 impl Default for GameBoard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Debug for GameBoard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for offset in 0..9 {
+            let sub_board_index = CellIndex(offset);
+            let sub_board = self.sub_board(sub_board_index);
+            write!(f, "{sub_board:?}")?;
+            if offset != 8 {
+                write!(f, " - ")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct GameState {
+    board: GameBoard,
+    pub turn: Player,
+    required_sub_board: Option<CellIndex>,
+}
+
+impl GameState {
+    pub const fn new() -> Self {
+        GameState {
+            board: GameBoard::new(),
+            turn: Player::X,
+            required_sub_board: None,
+        }
+    }
+
+    pub const fn board(&self) -> &GameBoard {
+        &self.board
+    }
+
+    /// Overwrite the game board for this game state.
+    ///
+    /// Doing so may change `required_sub_board` to [`None`] if the
+    /// sub-board in question is filled.
+    pub const fn set_board(&mut self, board: GameBoard) {
+        self.board = board;
+
+        let Some(sub_board_index) = self.required_sub_board else {
+            // No adjustment needed.
+            return;
+        };
+        if self.board.sub_board(sub_board_index).is_filled() {
+            self.required_sub_board = None;
+        }
+    }
+
+    /// The sub-board the current player must play in.
+    /// If [`None`], they may choose.
+    pub const fn required_sub_board(&self) -> Option<CellIndex> {
+        self.required_sub_board
+    }
+
+    // TODO improve other Results to have Error types.
+
+    /// Change which sub-board the current player must play in.
+    ///
+    /// # Errors
+    ///
+    /// It is an error to require a player to play in a filled sub-board.
+    pub const fn set_required_sub_board(
+        &mut self,
+        sub_board_index: Option<CellIndex>,
+    ) -> Result<(), ()> {
+        if let Some(sub_board_index) = sub_board_index
+            && self.board.sub_board(sub_board_index).is_filled()
+        {
+            return Err(());
+        }
+
+        self.required_sub_board = sub_board_index;
+        Ok(())
+    }
+}
+
+impl Default for GameState {
     fn default() -> Self {
         Self::new()
     }
