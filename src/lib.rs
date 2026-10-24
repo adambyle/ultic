@@ -1350,6 +1350,7 @@ impl Display for GameCellField {
                     write!(f, " ")?;
                 }
             }
+            writeln!(f)?;
             if row.0 == 2 || row.0 == 5 {
                 writeln!(f)?;
             }
@@ -1574,6 +1575,7 @@ impl Display for GameBoard {
                     write!(f, " ")?;
                 }
             }
+            writeln!(f)?;
             if row.0 == 2 || row.0 == 5 {
                 writeln!(f)?;
             }
@@ -1602,6 +1604,7 @@ impl Error for SubBoardClosedError {}
 #[derive(Debug)]
 pub enum PlayCellError {
     Occupied(GameCellIndex),
+    Filled(CellIndex),
     SubBoard {
         played: CellIndex,
         required: CellIndex,
@@ -1612,6 +1615,7 @@ impl Display for PlayCellError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             PlayCellError::Occupied(index) => write!(f, "cell {index:?} is occupied"),
+            PlayCellError::Filled(index) => write!(f, "sub-board {index:?} is complete"),
             PlayCellError::SubBoard { played, required } => {
                 write!(f, "must play in sub-board {required:?}, not {played:?}")
             }
@@ -1681,7 +1685,7 @@ impl GameState {
         self.board.results.player_can_win(player)
     }
 
-    pub const fn game_over(&self) -> bool {
+    pub const fn is_game_over(&self) -> bool {
         self.winner().is_some() || self.is_cat()
     }
 
@@ -1800,6 +1804,8 @@ impl GameState {
                 played: played_sub_board,
                 required: required_sub_board,
             }
+        } else if self.board.results.is_cell_filled(played_sub_board) {
+            PlayCellError::Filled(played_sub_board)
         } else {
             PlayCellError::Occupied(cell_index)
         };
@@ -1815,50 +1821,89 @@ impl Default for GameState {
 
 impl Display for GameState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // An outline of colon : characters around the
-        // sub board that must be played in.
-        let sub_board_row = self.required_sub_board.map(|sb| sb.row().0);
-        let sub_board_col = self.required_sub_board.map(|sb| sb.col().0);
+        let required_row = self.required_sub_board.map(|sb| sb.row().0);
+        let required_col = self.required_sub_board.map(|sb| sb.col().0);
 
-        let horizontal_border = match sub_board_col {
-            Some(0) => ":::::        ",
-            Some(1) => "    :::::    ",
-            Some(2) => "        :::::",
+        let horizontal_border = match required_col {
+            /*         " . . .  . . .  . . . "*/
+            Some(0) => ":::::::",
+            Some(1) => "       :::::::",
+            Some(2) => "              :::::::",
             _ => "",
         };
 
-        if sub_board_row == Some(0) {
-            writeln!(f, "{horizontal_border}")?;
-        } else {
-            writeln!(f)?;
-        }
         for row in GameLineIndex::ALL {
-            let draw_border = if let Some(sub_board_row) = sub_board_row
-                && row.0 >= sub_board_row * 3
-                && row.0 < (sub_board_row + 1) * 3
-            {
-                true
-            } else {
-                false
-            };
+            let is_block_start_row = row.0 == 0 || row.0 == 3 || row.0 == 6;
+            let is_block_end_row = row.0 == 2 || row.0 == 5 || row.0 == 8;
+            let is_border_row = Some(row.board_index().0) == required_row;
+
+            // Pre-block border.
+            if is_block_start_row {
+                if is_border_row {
+                    writeln!(f, "{horizontal_border}")?;
+                } else {
+                    writeln!(f)?;
+                }
+            }
 
             for col in GameLineIndex::ALL {
-                if draw_border {
+                let is_block_start_col = col.0 == 0 || col.0 == 3 || col.0 == 6;
+                let is_block_end_col = col.0 == 2 || col.0 == 5 || col.0 == 8;
+                let is_border_col = Some(col.board_index().0) == required_col;
+
+                // Pre-block border.
+                if is_block_start_col {
+                    if is_border_col && is_border_row {
+                        write!(f, ":")?;
+                    } else {
+                        write!(f, " ")?;
+                    }
+                }
+
+                let cell_index = GameCellIndex::from_row_col(row, col);
+                let sub_board_index = cell_index.sub_board_index();
+                let sub_cell_index = cell_index.sub_cell_index();
+                let sub_board = self.board.sub_board(sub_board_index);
+
+                // If sub-board is complete, only one center symbol is drawn.
+                // Otherwise, draw each cell in the sub-board.
+                if let Some(winner) = sub_board.winner() {
+                    if sub_cell_index == CellIndex::CENTER {
+                        write!(f, "{winner}")?;
+                    } else {
+                        write!(f, " ")?;
+                    }
+                } else if sub_board.is_filled() {
+                    // Cat game.
+                    if sub_cell_index == CellIndex::CENTER {
+                        write!(f, "C")?;
+                    } else {
+                        write!(f, " ")?;
+                    }
+                } else {
+                    if let Some(occupant) = sub_board.cell_player(sub_cell_index) {
+                        write!(f, "{occupant}")?;
+                    } else {
+                        write!(f, ".")?;
+                    }
+                }
+
+                // Post-block border.
+                if is_block_end_col && is_border_col && is_border_row {
                     write!(f, ":")?;
                 } else {
                     write!(f, " ")?;
                 }
-                let cell_index = GameCellIndex::from_row_col(row, col);
-                match self.cell_player(cell_index) {
-                    Some(player) => write!(f, "{player}"),
-                    None => write!(f, "."),
-                }?;
-                if (col.0 + 1) % 3 == 0 {
-                    write!(f, " ")?;
+
+                // Last column: newline.
+                if col.0 == 8 {
+                    writeln!(f)?;
                 }
             }
-            if (row.0 + 1) % 3 == 0 {
-                if draw_border {
+
+            // Post-block border.
+            if is_block_end_row {
+                if is_border_row {
                     writeln!(f, "{horizontal_border}")?;
                 } else {
                     writeln!(f)?;
