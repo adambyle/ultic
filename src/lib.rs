@@ -16,8 +16,14 @@ use std::{
     fmt::{Debug, Display},
 };
 
+pub mod agent;
+
 #[cfg(test)]
 mod tests;
+
+pub use agent::{Agent, PlayoutAction, PlayoutOptions};
+
+use crate::agent::PlayoutState;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
@@ -1810,6 +1816,36 @@ impl GameState {
             PlayCellError::Occupied(cell_index)
         };
         Err(err)
+    }
+
+    pub fn playout(&mut self, mut options: PlayoutOptions) {
+        let mut turn_count = 0;
+        while !self.is_game_over() {
+            let mut state = PlayoutState {
+                game_state: self,
+                legal_cells: self.legal_cells(),
+                turn_count,
+            };
+            let reaction = options.react_between_turns(&state);
+            match reaction {
+                PlayoutAction::Halt => return,
+                PlayoutAction::Intervene(f) => {
+                    f(self);
+                    state = PlayoutState {
+                        game_state: self,
+                        legal_cells: self.legal_cells(),
+                        turn_count,
+                    };
+                }
+                PlayoutAction::Continue => {}
+            }
+            let agent = options.agent(self.turn);
+            let cell_index = agent.choose_cell(&state);
+            if let Err(err) = self.play_cell(cell_index) {
+                agent.error(err);
+            }
+            turn_count += 1;
+        }
     }
 }
 
