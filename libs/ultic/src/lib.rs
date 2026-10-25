@@ -1668,11 +1668,11 @@ impl GameState {
     }
 
     pub const fn closed_sub_boards(&self) -> CellField {
-        self.board.results.filled_field().inverse()
+        self.board.results.filled_field()
     }
 
     pub const fn open_sub_boards(&self) -> CellField {
-        self.board.results.filled_field().inverse()
+        self.board.closed_sub_boards().inverse()
     }
 
     pub const fn is_winner(&self, player: Player) -> bool {
