@@ -1,10 +1,10 @@
 use ultic::{
     Player, Playout, PlayoutOutcome, Simulate,
-    agents::{DefensiveAgent, FirstOptionAgent, RandomAgent},
+    agents::{RandomAgent, RandomDefensiveAgent},
 };
 
 fn sim_many() {
-    let mut agents = (FirstOptionAgent, DefensiveAgent);
+    let mut agents = (RandomAgent, RandomDefensiveAgent);
     let mut wins = (0, 0);
     let mut cats = 0;
 

@@ -55,20 +55,21 @@ impl Agent for FirstOptionAgent {
     }
 }
 
-/// Agent that wins sub-boards when it can but never sends an opponent
-/// to a filled sub-board or to win or block a sub-board.
-pub struct DefensiveAgent;
+#[derive(Default)]
+struct DefensiveAgentFields {
+    riskless_winning: GameCellField,
+    riskless: GameCellField,
+    riskful_winning: GameCellField,
+    riskful: GameCellField,
+}
 
-impl Agent for DefensiveAgent {
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+impl DefensiveAgentFields {
+    pub fn from(state: &PlayoutSnapshot) -> Self {
         let legal_cells = state.legal_cells();
         let game_state = state.game_state();
 
         // Candidate fields.
-        let mut riskless_winning_cell_field = GameCellField::EMPTY;
-        let mut riskless_cell_field = GameCellField::EMPTY;
-        let mut riskful_winning_cell_field = GameCellField::EMPTY;
-        let mut riskful_cell_field = GameCellField::EMPTY;
+        let mut fields = DefensiveAgentFields::default();
 
         // First pass: winning cells.
         for cell in legal_cells {
@@ -94,30 +95,40 @@ impl Agent for DefensiveAgent {
             };
 
             if is_benefit_opponent {
-                riskful_cell_field.toggle_cell(cell);
+                fields.riskful.toggle_cell(cell);
                 if is_sub_win {
-                    riskful_winning_cell_field.toggle_cell(cell);
+                    fields.riskful_winning.toggle_cell(cell);
                 }
             } else {
-                riskless_cell_field.toggle_cell(cell);
+                fields.riskless.toggle_cell(cell);
                 if is_sub_win {
-                    riskless_winning_cell_field.toggle_cell(cell);
+                    fields.riskless_winning.toggle_cell(cell);
                 }
             }
         }
 
-        riskless_winning_cell_field
-            .into_iter()
-            .next()
-            .or_else(|| riskless_cell_field.into_iter().next())
-            .or_else(|| riskful_winning_cell_field.into_iter().next())
-            .or_else(|| riskful_cell_field.into_iter().next())
+        fields
+    }
+}
+
+/// Agent that wins sub-boards when it can but never sends an opponent
+/// to a filled sub-board or to win or block a sub-board.
+pub struct DefensiveAgent;
+
+impl Agent for DefensiveAgent {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+        let fields = DefensiveAgentFields::from(state);
+
+        (fields.riskless_winning.into_iter().next())
+            .or_else(|| fields.riskless.into_iter().next())
+            .or_else(|| fields.riskful_winning.into_iter().next())
+            .or_else(|| fields.riskful.into_iter().next())
             .unwrap()
     }
 }
 
 #[cfg(feature = "rand")]
-pub use rand::RandomAgent;
+pub use rand::{RandomAgent, RandomDefensiveAgent};
 
 #[cfg(feature = "rand")]
 pub mod rand {
@@ -127,9 +138,24 @@ pub mod rand {
 
     impl Agent for RandomAgent {
         fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
-            let legal_cells = state.legal_cells();
-            let index = ::rand::random::<u32>() as usize % legal_cells.len();
-            legal_cells.into_iter().nth(index).unwrap()
+            state.legal_cells().random().unwrap()
+        }
+    }
+
+    /// Agent that wins sub-boards when it can but never sends an opponent
+    /// to a filled sub-board or to win or block a sub-board. Chooses
+    /// from candidates randomly.
+    pub struct RandomDefensiveAgent;
+
+    impl Agent for RandomDefensiveAgent {
+        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+            let fields = DefensiveAgentFields::from(state);
+
+            (fields.riskless_winning.random())
+                .or_else(|| fields.riskless.random())
+                .or_else(|| fields.riskful_winning.random())
+                .or_else(|| fields.riskful.random())
+                .unwrap()
         }
     }
 }

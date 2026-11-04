@@ -342,6 +342,15 @@ impl CellField {
     pub const fn is_filled(self) -> bool {
         self.0 == CellField::FILLED_BITS
     }
+
+    #[cfg(feature = "rand")]
+    pub fn random(self) -> Option<CellIndex> {
+        if self.0 == 0 {
+            return None;
+        }
+        let index = rand::random::<u32>() as usize % self.len();
+        self.into_iter().nth(index)
+    }
 }
 
 impl IntoIterator for CellField {
@@ -373,7 +382,7 @@ impl Display for CellField {
 }
 
 /// Iterator over the set cells of a [`CellField`], lowest index first.
-#[derive(Clone, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct CellFieldIter(u16);
 
 impl Iterator for CellFieldIter {
@@ -1153,7 +1162,7 @@ impl Display for GameCellIndex {
 }
 
 /// An 81-bit field representing all of a player's occupied cells.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct GameCellField(u128);
 
 impl GameCellField {
@@ -1317,6 +1326,15 @@ impl GameCellField {
 
     pub const fn is_empty(self) -> bool {
         self.0 == 0
+    }
+
+    #[cfg(feature = "rand")]
+    pub fn random(self) -> Option<GameCellIndex> {
+        if self.0 == 0 {
+            return None;
+        }
+        let index = rand::random::<u32>() as usize % self.len();
+        self.into_iter().nth(index)
     }
 }
 
