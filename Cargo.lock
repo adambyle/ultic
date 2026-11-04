@@ -80,5 +80,6 @@ dependencies = [
 name = "ultic-cli"
 version = "0.1.0"
 dependencies = [
+ "rand",
  "ultic",
 ]

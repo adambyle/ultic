@@ -16,6 +16,8 @@ use std::{
     fmt::{Debug, Display},
 };
 
+pub mod playout;
+
 #[cfg(test)]
 mod tests;
 
@@ -1601,7 +1603,7 @@ impl Display for SubBoardClosedError {
 
 impl Error for SubBoardClosedError {}
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum PlayCellError {
     Occupied(GameCellIndex),
     Filled(CellIndex),
@@ -1783,6 +1785,23 @@ impl GameState {
         self.next_turn();
     }
 
+    // Determine cause of illegal cell.
+    pub(crate) const fn play_cell_error(&self, cell_index: GameCellIndex) -> PlayCellError {
+        let played_sub_board = cell_index.sub_board_index();
+        if let Some(required_sub_board) = self.required_sub_board
+            && played_sub_board.0 != required_sub_board.0
+        {
+            PlayCellError::SubBoard {
+                played: played_sub_board,
+                required: required_sub_board,
+            }
+        } else if self.board.results.is_cell_filled(played_sub_board) {
+            PlayCellError::Filled(played_sub_board)
+        } else {
+            PlayCellError::Occupied(cell_index)
+        }
+    }
+
     /// Fills a cell on the game board. Automatically adjust the next required sub-board.
     ///
     /// # Errors
@@ -1794,22 +1813,7 @@ impl GameState {
             self.play_cell_unchecked(cell_index);
             return Ok(());
         }
-
-        // Determine cause of illegal cell.
-        let played_sub_board = cell_index.sub_board_index();
-        let err = if let Some(required_sub_board) = self.required_sub_board
-            && played_sub_board.0 != required_sub_board.0
-        {
-            PlayCellError::SubBoard {
-                played: played_sub_board,
-                required: required_sub_board,
-            }
-        } else if self.board.results.is_cell_filled(played_sub_board) {
-            PlayCellError::Filled(played_sub_board)
-        } else {
-            PlayCellError::Occupied(cell_index)
-        };
-        Err(err)
+        Err(self.play_cell_error(cell_index))
     }
 }
 
