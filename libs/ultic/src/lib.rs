@@ -18,7 +18,7 @@ use std::{
 
 pub mod playout;
 
-pub use playout::{Playout, Simulate, agents};
+pub use playout::{Playout, PlayoutOutcome, Simulate, agents};
 
 #[cfg(test)]
 mod tests;

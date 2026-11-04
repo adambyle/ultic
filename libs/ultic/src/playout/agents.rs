@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::{GameCellIndex, GameLineIndex, playout::Agent};
+use crate::{GameCellField, GameCellIndex, GameLineIndex, Player, playout::Agent};
 
 use super::PlayoutSnapshot;
 
@@ -42,6 +42,77 @@ impl Agent for StdinAgent {
             }
             return cell_index;
         }
+    }
+}
+
+/// Agent that always picks the top-left-most cell,
+/// used for benchmarking purposes.
+pub struct FirstOptionAgent;
+
+impl Agent for FirstOptionAgent {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+        state.legal_cells.into_iter().next().unwrap()
+    }
+}
+
+/// Agent that wins sub-boards when it can but never sends an opponent
+/// to a filled sub-board or to win or block a sub-board.
+pub struct DefensiveAgent;
+
+impl Agent for DefensiveAgent {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+        let legal_cells = state.legal_cells();
+        let game_state = state.game_state();
+
+        // Candidate fields.
+        let mut riskless_winning_cell_field = GameCellField::EMPTY;
+        let mut riskless_cell_field = GameCellField::EMPTY;
+        let mut riskful_winning_cell_field = GameCellField::EMPTY;
+        let mut riskful_cell_field = GameCellField::EMPTY;
+
+        // First pass: winning cells.
+        for cell in legal_cells {
+            let sub_board_index = cell.sub_board_index();
+            let sub_cell_index = cell.sub_cell_index();
+
+            let mut sub_board = game_state.board().sub_board(sub_board_index);
+            sub_board.set_cell_played(sub_cell_index, game_state.turn);
+            let is_sub_win = sub_board.is_winner(game_state.turn);
+            let is_benefit_opponent = 'opp: {
+                if game_state.is_sub_board_closed(sub_cell_index) {
+                    // Gives opponent chance to play anywhere.
+                    break 'opp true;
+                }
+                let next_sub_board = game_state.board().sub_board(sub_cell_index);
+                if next_sub_board.player_can_win(Player::X)
+                    || next_sub_board.player_can_win(Player::O)
+                {
+                    // Opponent can win or block.
+                    break 'opp true;
+                }
+                false
+            };
+
+            if is_benefit_opponent {
+                riskful_cell_field.toggle_cell(cell);
+                if is_sub_win {
+                    riskful_winning_cell_field.toggle_cell(cell);
+                }
+            } else {
+                riskless_cell_field.toggle_cell(cell);
+                if is_sub_win {
+                    riskless_winning_cell_field.toggle_cell(cell);
+                }
+            }
+        }
+
+        riskless_winning_cell_field
+            .into_iter()
+            .next()
+            .or_else(|| riskless_cell_field.into_iter().next())
+            .or_else(|| riskful_winning_cell_field.into_iter().next())
+            .or_else(|| riskful_cell_field.into_iter().next())
+            .unwrap()
     }
 }
 
