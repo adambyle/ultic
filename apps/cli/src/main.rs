@@ -1,12 +1,15 @@
-use ultic::playout::{Playout, Simulate, agents::StdinAgent};
+use std::time::Instant;
+
+use ultic::{Playout, Simulate, agents::RandomAgent};
 
 fn main() {
-    let mut x_agent = StdinAgent::new();
-    let mut o_agent = StdinAgent::new();
-    let mut playout = Playout::new(&mut x_agent, &mut o_agent).before_turn(|state| {
-        println!("{}", state.game_state());
-    });
+    let mut x_agent = RandomAgent;
+    let mut o_agent = RandomAgent;
 
-    let outcome = playout.play_to_end();
-    println!("{outcome}")
+    let start = Instant::now();
+    for _ in 0..200_000 {
+        let mut playout = Playout::new(&mut x_agent, &mut o_agent);
+        playout.play_to_end();
+    }
+    println!("Random: {:?}", start.elapsed());
 }

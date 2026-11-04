@@ -18,6 +18,8 @@ use std::{
 
 pub mod playout;
 
+pub use playout::{Playout, Simulate, agents};
+
 #[cfg(test)]
 mod tests;
 

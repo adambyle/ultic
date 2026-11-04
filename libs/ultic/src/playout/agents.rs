@@ -1,34 +1,19 @@
-use std::io::{self, Stdin};
+use std::io;
 
 use crate::{GameCellIndex, GameLineIndex, playout::Agent};
 
 use super::PlayoutSnapshot;
 
-pub struct StdinAgent {
-    stdin: Stdin,
-}
-
-impl StdinAgent {
-    pub fn new() -> Self {
-        StdinAgent { stdin: io::stdin() }
-    }
-}
-
-impl Default for StdinAgent {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+pub struct StdinAgent;
 
 impl Agent for StdinAgent {
     fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
         println!("Enter cell row col (1-9):");
+        let stdin = io::stdin();
         let mut input = String::new();
         loop {
             input.clear();
-            self.stdin
-                .read_line(&mut input)
-                .expect("failed to read line");
+            stdin.read_line(&mut input).expect("failed to read line");
             let parts: Vec<_> = input.split_whitespace().collect();
             let [row, col] = parts.as_slice() else {
                 eprintln!("Please enter two numbers 1-9");
@@ -56,6 +41,24 @@ impl Agent for StdinAgent {
                 continue;
             }
             return cell_index;
+        }
+    }
+}
+
+#[cfg(feature = "rand")]
+pub use rand::RandomAgent;
+
+#[cfg(feature = "rand")]
+pub mod rand {
+    use super::*;
+
+    pub struct RandomAgent;
+
+    impl Agent for RandomAgent {
+        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+            let legal_cells = state.legal_cells();
+            let index = ::rand::random::<u32>() as usize % legal_cells.len();
+            legal_cells.into_iter().nth(index).unwrap()
         }
     }
 }
