@@ -1751,6 +1751,14 @@ impl GameState {
         }
     }
 
+    pub const fn check_cell_legal(&self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+        if self.is_cell_legal(cell_index) {
+            Ok(())
+        } else {
+            Err(self.play_cell_error(cell_index))
+        }
+    }
+
     /// Returns a field of all playable cells, assuming the player may play anywhere.
     /// That is, this returns all open cells in open sub-boards.
     pub const fn open_cells(&self) -> GameCellField {

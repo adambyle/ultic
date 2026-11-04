@@ -5,6 +5,34 @@ use std::{error::Error, fmt::Display};
 
 use crate::{GameCellField, GameCellIndex, GameState, PlayCellError, Player};
 
+/// Built-in agents.
+pub mod agents;
+
+#[derive(Clone, Copy, Debug)]
+pub enum PlayoutOutcome {
+    Cat,
+    Win {
+        winner: Player,
+    },
+    Forfeit {
+        winner: Player,
+        play_cell_error: PlayCellError,
+    },
+}
+
+impl Display for PlayoutOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PlayoutOutcome::Cat => write!(f, "Cat"),
+            PlayoutOutcome::Win { winner } => write!(f, "Winner: {winner}"),
+            PlayoutOutcome::Forfeit {
+                winner,
+                play_cell_error,
+            } => write!(f, "Winner: {winner} by forfeit due to {play_cell_error}"),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PlayoutSnapshot {
     turn_index: usize,
@@ -41,6 +69,14 @@ impl PlayoutSnapshot {
 
     pub const fn legal_cells(&self) -> GameCellField {
         self.legal_cells
+    }
+
+    pub const fn check_cell_legal(&self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+        if self.legal_cells.cell(cell_index) {
+            Ok(())
+        } else {
+            Err(self.game_state.play_cell_error(cell_index))
+        }
     }
 
     pub fn play_cell(&mut self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
@@ -143,6 +179,14 @@ impl PlayoutHistory {
 
     pub fn legal_cells(&self) -> GameCellField {
         self.legal_cells
+    }
+
+    pub const fn check_cell_legal(&self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+        if self.legal_cells.cell(cell_index) {
+            Ok(())
+        } else {
+            Err(self.game_state.play_cell_error(cell_index))
+        }
     }
 
     pub fn latest(&self) -> PlayoutSnapshot {
@@ -265,8 +309,9 @@ pub trait Agent {
     /// The option wraps whether the agent won, and [`None`] in the event of a tie.
     ///
     /// No default behavior, but the agent may "learn" in this way.
-    fn complete(&mut self, final_state: &PlayoutSnapshot, outcome: Option<bool>) {
+    fn complete(&mut self, final_state: &PlayoutSnapshot, me: Player, outcome: PlayoutOutcome) {
         _ = final_state;
+        _ = me;
         _ = outcome;
     }
 
@@ -276,8 +321,13 @@ pub trait Agent {
     /// Default behavior is to call [`complete`](Self::complete) with the final snapshot.
     ///
     /// In a playout with history, only [`complete_with_history`] is called, but not [`complete`].
-    fn complete_with_history(&mut self, history: &PlayoutHistory, outcome: Option<bool>) {
-        self.complete(&history.latest(), outcome);
+    fn complete_with_history(
+        &mut self,
+        history: &PlayoutHistory,
+        me: Player,
+        outcome: PlayoutOutcome,
+    ) {
+        self.complete(&history.latest(), me, outcome);
     }
 }
 
@@ -290,16 +340,17 @@ impl Agent for Box<dyn Agent> {
         (**self).choose_cell_from_snapshot(state)
     }
 
-    fn illegal_move(&mut self, err: PlayCellError) {
-        (**self).illegal_move(err);
+    fn complete(&mut self, final_state: &PlayoutSnapshot, me: Player, outcome: PlayoutOutcome) {
+        (**self).complete(final_state, me, outcome);
     }
 
-    fn complete(&mut self, final_state: &PlayoutSnapshot, outcome: Option<bool>) {
-        (**self).complete(final_state, outcome);
-    }
-
-    fn complete_with_history(&mut self, history: &PlayoutHistory, outcome: Option<bool>) {
-        (**self).complete_with_history(history, outcome);
+    fn complete_with_history(
+        &mut self,
+        history: &PlayoutHistory,
+        me: Player,
+        outcome: PlayoutOutcome,
+    ) {
+        (**self).complete_with_history(history, me, outcome);
     }
 }
 
@@ -308,6 +359,7 @@ impl Agent for Box<dyn Agent> {
 pub struct Playout<'a, Ax: Agent, Ao: Agent, State> {
     pub x_agent: &'a mut Ax,
     pub o_agent: &'a mut Ao,
+    pub before_turn: Option<fn(state: &State)>,
     state: State,
 }
 
@@ -316,6 +368,7 @@ impl<'a, Ax: Agent, Ao: Agent> Playout<'a, Ax, Ao, PlayoutSnapshot> {
         Playout {
             x_agent,
             o_agent,
+            before_turn: None,
             state: PlayoutSnapshot::new(),
         }
     }
@@ -326,6 +379,7 @@ impl<'a, Ax: Agent, Ao: Agent> Playout<'a, Ax, Ao, PlayoutHistory> {
         Playout {
             x_agent,
             o_agent,
+            before_turn: None,
             state: PlayoutHistory::new(),
         }
     }
@@ -335,20 +389,42 @@ impl<'a, Ax: Agent, Ao: Agent> Playout<'a, Ax, Ao, PlayoutHistory> {
     }
 }
 
+impl<'a, Ax: Agent, Ao: Agent, State> Playout<'a, Ax, Ao, State> {
+    pub fn before_turn(mut self, before_turn: fn(state: &State)) -> Self {
+        self.before_turn = Some(before_turn);
+        self
+    }
+}
+
 pub trait Simulate {
     fn game_state(&self) -> &GameState;
 
-    fn advance(&mut self) {}
+    /// Request a move from the agent whose turn it is
+    /// and execute that move.
+    fn advance(&mut self) -> Result<(), PlayCellError>;
 
-    fn update_agents(&mut self, winner: Option<Player>);
+    fn update_agents(&mut self, outcome: PlayoutOutcome);
 
-    fn play_to_end(&mut self) -> Option<Player> {
-        while !self.game_state().is_game_over() {
-            self.advance();
-        }
-        let winner = self.game_state().winner();
-        self.update_agents(winner);
-        winner
+    /// Play out a game by requesting moves from agents. If an agent
+    /// makes an illegal move, it forfeits.
+    fn play_to_end(&mut self) -> PlayoutOutcome {
+        let outcome = 'outcome: {
+            while !self.game_state().is_game_over() {
+                if let Err(err) = self.advance() {
+                    break 'outcome PlayoutOutcome::Forfeit {
+                        winner: self.game_state().turn.other(),
+                        play_cell_error: err,
+                    };
+                }
+            }
+            let winner = self.game_state().winner();
+            match winner {
+                Some(winner) => PlayoutOutcome::Win { winner },
+                None => PlayoutOutcome::Cat,
+            }
+        };
+        self.update_agents(outcome);
+        outcome
     }
 }
 
@@ -357,28 +433,32 @@ impl<Ax: Agent, Ao: Agent> Simulate for Playout<'_, Ax, Ao, PlayoutSnapshot> {
         &self.state.game_state
     }
 
-    fn advance(&mut self) {
+    fn advance(&mut self) -> Result<(), PlayCellError> {
+        if let Some(before_turn) = self.before_turn {
+            before_turn(&self.state);
+        }
         match self.game_state().turn {
             Player::X => {
                 let cell_index = self.x_agent.choose_cell_from_snapshot(&self.state);
                 if let Err(err) = self.state.play_cell(cell_index) {
                     self.x_agent.illegal_move(err);
+                    return Err(err);
                 };
             }
             Player::O => {
                 let cell_index = self.o_agent.choose_cell_from_snapshot(&self.state);
                 if let Err(err) = self.state.play_cell(cell_index) {
                     self.o_agent.illegal_move(err);
+                    return Err(err);
                 };
             }
         }
+        Ok(())
     }
 
-    fn update_agents(&mut self, winner: Option<Player>) {
-        self.x_agent
-            .complete(&self.state, winner.map(|p| p == Player::X));
-        self.o_agent
-            .complete(&self.state, winner.map(|p| p == Player::O));
+    fn update_agents(&mut self, outcome: PlayoutOutcome) {
+        self.x_agent.complete(&self.state, Player::X, outcome);
+        self.o_agent.complete(&self.state, Player::O, outcome);
     }
 }
 
@@ -387,27 +467,30 @@ impl<Ax: Agent, Ao: Agent> Simulate for Playout<'_, Ax, Ao, PlayoutHistory> {
         &self.state.game_state
     }
 
-    fn advance(&mut self) {
+    fn advance(&mut self) -> Result<(), PlayCellError> {
         match self.game_state().turn {
             Player::X => {
                 let cell_index = self.x_agent.choose_cell_from_history(&self.state);
                 if let Err(err) = self.state.play_cell(cell_index) {
                     self.x_agent.illegal_move(err);
+                    return Err(err);
                 };
             }
             Player::O => {
                 let cell_index = self.o_agent.choose_cell_from_history(&self.state);
                 if let Err(err) = self.state.play_cell(cell_index) {
                     self.o_agent.illegal_move(err);
+                    return Err(err);
                 };
             }
         }
+        Ok(())
     }
 
-    fn update_agents(&mut self, winner: Option<Player>) {
+    fn update_agents(&mut self, outcome: PlayoutOutcome) {
         self.x_agent
-            .complete_with_history(&self.state, winner.map(|p| p == Player::X));
+            .complete_with_history(&self.state, Player::X, outcome);
         self.o_agent
-            .complete_with_history(&self.state, winner.map(|p| p == Player::O));
+            .complete_with_history(&self.state, Player::O, outcome);
     }
 }
