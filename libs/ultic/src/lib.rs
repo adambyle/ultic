@@ -14,6 +14,7 @@
 use std::{
     error::Error,
     fmt::{Debug, Display},
+    ops::{BitAnd, BitOr, BitXor, Not},
 };
 
 pub mod playout;
@@ -350,6 +351,38 @@ impl CellField {
         }
         let index = rand::random::<u32>() as usize % self.len();
         self.into_iter().nth(index)
+    }
+}
+
+impl BitAnd for CellField {
+    type Output = CellField;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        CellField(self.0 & rhs.0)
+    }
+}
+
+impl BitOr for CellField {
+    type Output = CellField;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        CellField(self.0 | rhs.0)
+    }
+}
+
+impl BitXor for CellField {
+    type Output = CellField;
+
+    fn bitxor(self, rhs: Self) -> Self::Output {
+        CellField(self.0 ^ rhs.0)
+    }
+}
+
+impl Not for CellField {
+    type Output = CellField;
+
+    fn not(self) -> Self::Output {
+        self.inverse()
     }
 }
 
@@ -1335,6 +1368,38 @@ impl GameCellField {
         }
         let index = rand::random::<u32>() as usize % self.len();
         self.into_iter().nth(index)
+    }
+}
+
+impl BitAnd for GameCellField {
+    type Output = GameCellField;
+
+    fn bitand(self, rhs: Self) -> Self::Output {
+        GameCellField(self.0 & rhs.0)
+    }
+}
+
+impl BitOr for GameCellField {
+    type Output = GameCellField;
+
+    fn bitor(self, rhs: Self) -> Self::Output {
+        GameCellField(self.0 | rhs.0)
+    }
+}
+
+impl BitXor for GameCellField {
+    type Output = GameCellField;
+
+    fn bitxor(self, rhs: Self) -> Self::Output {
+        GameCellField(self.0 ^ rhs.0)
+    }
+}
+
+impl Not for GameCellField {
+    type Output = GameCellField;
+
+    fn not(self) -> Self::Output {
+        self.inverse()
     }
 }
 
