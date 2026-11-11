@@ -175,7 +175,7 @@ fn cell_field_bools_match_bits() {
 fn cell_field_players_match_bits() {
     // Test both players.
     let n = None;
-    for player in Player::ALL {
+    for player in Player::EACH {
         let p = Some(player);
         let o = Some(player.other());
 
@@ -227,14 +227,14 @@ fn cell_field_single_bit_offset() {
     for (bits, offset) in cases {
         // Bit at offset is 1.
         let cell_field = CellField(bits);
-        assert!(cell_field.cell(CellIndex(offset)));
+        assert!(cell_field.is_set(CellIndex(offset)));
 
         // All other bits are 0.
         for other_offset in 0..9 {
             if other_offset == offset {
                 continue;
             }
-            assert!(!cell_field.cell(CellIndex(other_offset)));
+            assert!(!cell_field.is_set(CellIndex(other_offset)));
         }
     }
 }
@@ -243,15 +243,15 @@ fn cell_field_single_bit_offset() {
 fn cell_field_mixed_bits() {
     let cell_field = CellField(0b101_010_011);
 
-    assert!(cell_field.cell(CellIndex(0)));
-    assert!(cell_field.cell(CellIndex(1)));
-    assert!(!cell_field.cell(CellIndex(2)));
-    assert!(!cell_field.cell(CellIndex(3)));
-    assert!(cell_field.cell(CellIndex(4)));
-    assert!(!cell_field.cell(CellIndex(5)));
-    assert!(cell_field.cell(CellIndex(6)));
-    assert!(!cell_field.cell(CellIndex(7)));
-    assert!(cell_field.cell(CellIndex(8)));
+    assert!(cell_field.is_set(CellIndex(0)));
+    assert!(cell_field.is_set(CellIndex(1)));
+    assert!(!cell_field.is_set(CellIndex(2)));
+    assert!(!cell_field.is_set(CellIndex(3)));
+    assert!(cell_field.is_set(CellIndex(4)));
+    assert!(!cell_field.is_set(CellIndex(5)));
+    assert!(cell_field.is_set(CellIndex(6)));
+    assert!(!cell_field.is_set(CellIndex(7)));
+    assert!(cell_field.is_set(CellIndex(8)));
 }
 
 #[test]
@@ -259,15 +259,15 @@ fn cell_field_set() {
     for offset in 0..9 {
         let mut cell_field = CellField(0);
         let cell_index = CellIndex(offset);
-        cell_field.set_cell(cell_index, true);
-        assert!(cell_field.cell(cell_index));
+        cell_field.set(cell_index, true);
+        assert!(cell_field.is_set(cell_index));
 
         // Check other bits unchanged.
         for other_offset in 0..9 {
             if offset == other_offset {
                 continue;
             }
-            assert!(!cell_field.cell(CellIndex(other_offset)));
+            assert!(!cell_field.is_set(CellIndex(other_offset)));
         }
     }
 }
@@ -277,15 +277,15 @@ fn cell_field_unset() {
     for offset in 0..9 {
         let mut cell_field = CellField(0b111_111_111);
         let cell_index = CellIndex(offset);
-        cell_field.set_cell(cell_index, false);
-        assert!(!cell_field.cell(cell_index));
+        cell_field.set(cell_index, false);
+        assert!(!cell_field.is_set(cell_index));
 
         // Check other bits unchanged.
         for other_offset in 0..9 {
             if offset == other_offset {
                 continue;
             }
-            assert!(cell_field.cell(CellIndex(other_offset)));
+            assert!(cell_field.is_set(CellIndex(other_offset)));
         }
     }
 }
@@ -297,8 +297,8 @@ fn cell_field_toggle() {
     for offset in 0..9 {
         let mut cell_field = cell_field;
         let cell_index = CellIndex(offset);
-        cell_field.toggle_cell(cell_index);
-        assert_eq!(cell_field.cell(cell_index), inverse.cell(cell_index));
+        cell_field.toggle(cell_index);
+        assert_eq!(cell_field.is_set(cell_index), inverse.is_set(cell_index));
     }
 }
 
@@ -310,7 +310,7 @@ fn cell_field_complete() {
         // Test if is complete via brute force.
         // Assumption: CellField::LINES are correct.
         let is_complete = 'c: {
-            for line in CellField::LINES {
+            for line in CellField::COMPLETIONS {
                 if cell_field.bits() & line.bits() == line.bits() {
                     break 'c true;
                 }
@@ -334,12 +334,12 @@ fn cell_field_winning_cells() {
         } else {
             for index in winning_cells {
                 let mut winning_field = cell_field;
-                winning_field.set_cell(index, true);
+                winning_field.set(index, true);
                 assert!(winning_field.is_complete());
             }
             for index in winning_cells.inverse() {
                 let mut losing_field = cell_field;
-                losing_field.set_cell(index, true);
+                losing_field.set(index, true);
                 assert!(!losing_field.is_complete());
             }
         }
@@ -580,7 +580,7 @@ fn sub_board_cell_occupancy() {
 #[test]
 fn sub_board_set_field() {
     for field_bits in 0..=CellField::FILLED_BITS {
-        for player in Player::ALL {
+        for player in Player::EACH {
             let field = CellField(field_bits);
 
             // Completely zero out other field.
