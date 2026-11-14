@@ -320,8 +320,8 @@ fn sub_board_xo_fields_round_trip() {
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
             let sub_board = SmallBoard::from_xo_fields_unchecked(x_field, o_field);
-            assert_eq!(sub_board.x_field(), x_field);
-            assert_eq!(sub_board.o_field(), o_field);
+            assert_eq!(sub_board.x_cells(), x_field);
+            assert_eq!(sub_board.o_cells(), o_field);
         }
     }
 }
@@ -376,26 +376,6 @@ fn sub_board_reject_overlapping_fields() {
 }
 
 #[test]
-fn sub_board_reject_invalid_bits() {
-    for bits in 0..(1 << 18) {
-        // Only condition for valid sub-board bits:
-        // X and O field bits cannot overlap.
-        let x_bits = bits & 0b111_111_111;
-        let o_bits = bits >> 9;
-        let result = SmallBoard::try_from_bits(bits);
-
-        let overlap = x_bits & o_bits;
-        if let Ok(sub_board) = result {
-            assert_eq!(overlap, 0);
-            assert_eq!(sub_board.x_field().0, x_bits as u16);
-            assert_eq!(sub_board.o_field().0, o_bits as u16);
-        } else {
-            assert_ne!(overlap, 0);
-        }
-    }
-}
-
-#[test]
 fn sub_board_player_matrix_round_trip() {
     for x_bits in 0..=SmallField::FILLED_BITS {
         for o_bits in 0..=SmallField::FILLED_BITS {
@@ -406,8 +386,8 @@ fn sub_board_player_matrix_round_trip() {
                 continue;
             };
 
-            let player_matrix = sub_board.to_player_matrix();
-            let from_matrix = SmallBoard::from_player_matrix(player_matrix);
+            let player_matrix = sub_board.to_occupant_matrix();
+            let from_matrix = SmallBoard::from_occupant_matrix(player_matrix);
             assert_eq!(sub_board, from_matrix);
         }
     }
@@ -425,7 +405,7 @@ fn sub_board_player_matrix_from_bits() {
             };
 
             // Correctness of these functions verified in another test.
-            let player_matrix = sub_board.to_player_matrix();
+            let player_matrix = sub_board.to_occupant_matrix();
             let x_bool_matrix = x_field.to_bool_matrix();
             let o_bool_matrix = o_field.to_bool_matrix();
 
@@ -457,8 +437,8 @@ fn sub_board_variable_player_field() {
                 continue;
             };
 
-            assert_eq!(sub_board.player_field(Player::X), x_field);
-            assert_eq!(sub_board.player_field(Player::O), o_field);
+            assert_eq!(sub_board.player_cells(Player::X), x_field);
+            assert_eq!(sub_board.player_cells(Player::O), o_field);
         }
     }
 }
@@ -475,7 +455,7 @@ fn sub_board_filled_cells() {
             };
 
             let filled_bits = x_bits | o_bits;
-            assert_eq!(sub_board.filled_cells().0, filled_bits);
+            assert_eq!(sub_board.occupied_cells().0, filled_bits);
         }
     }
 }
@@ -492,7 +472,7 @@ fn sub_board_unfilled_cells() {
             };
 
             let unfilled_bits = !(x_bits | o_bits) & SmallField::FILLED_BITS;
-            assert_eq!(sub_board.unfilled_cells().0, unfilled_bits);
+            assert_eq!(sub_board.unoccupied_cells().0, unfilled_bits);
         }
     }
 }
@@ -517,22 +497,22 @@ fn sub_board_cell_occupancy() {
 
                 if is_x {
                     assert!(sub_board.is_cell_occupied(cell_index));
-                    assert!(!sub_board.is_cell_empty(cell_index));
+                    assert!(!sub_board.is_cell_unoccupied(cell_index));
                     assert!(sub_board.is_cell_occupied_by(cell_index, Player::X));
                     assert!(!sub_board.is_cell_occupied_by(cell_index, Player::O));
-                    assert!(sub_board.cell_player(cell_index) == Some(Player::X));
+                    assert!(sub_board.cell_occupant(cell_index) == Some(Player::X));
                 } else if is_o {
                     assert!(sub_board.is_cell_occupied(cell_index));
-                    assert!(!sub_board.is_cell_empty(cell_index));
+                    assert!(!sub_board.is_cell_unoccupied(cell_index));
                     assert!(!sub_board.is_cell_occupied_by(cell_index, Player::X));
                     assert!(sub_board.is_cell_occupied_by(cell_index, Player::O));
-                    assert!(sub_board.cell_player(cell_index) == Some(Player::O));
+                    assert!(sub_board.cell_occupant(cell_index) == Some(Player::O));
                 } else {
                     assert!(!sub_board.is_cell_occupied(cell_index));
-                    assert!(sub_board.is_cell_empty(cell_index));
+                    assert!(sub_board.is_cell_unoccupied(cell_index));
                     assert!(!sub_board.is_cell_occupied_by(cell_index, Player::X));
                     assert!(!sub_board.is_cell_occupied_by(cell_index, Player::O));
-                    assert!(sub_board.cell_player(cell_index).is_none());
+                    assert!(sub_board.cell_occupant(cell_index).is_none());
                 }
             }
         }
@@ -548,10 +528,10 @@ fn sub_board_set_field() {
             // Completely zero out other field.
             let mut sub_board =
                 SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
-            sub_board.set_player_field(player.other(), field);
-            assert_eq!(sub_board.player_field(player), SmallField::EMPTY);
-            assert_eq!(sub_board.player_field(player.other()), field);
-            assert_eq!(sub_board.filled_cells(), field);
+            sub_board.set_player_cells(player.other(), field);
+            assert_eq!(sub_board.player_cells(player), SmallField::EMPTY);
+            assert_eq!(sub_board.player_cells(player.other()), field);
+            assert_eq!(sub_board.occupied_cells(), field);
 
             // Zero out part of other field.
             let mut sub_board = SmallBoard::from_player_fields_unchecked(
@@ -559,18 +539,18 @@ fn sub_board_set_field() {
                 SmallField::FILLED,
                 SmallField::EMPTY,
             );
-            sub_board.set_player_field(player.other(), field);
-            assert_eq!(sub_board.player_field(player), field.inverse());
-            assert_eq!(sub_board.player_field(player.other()), field);
-            assert_eq!(sub_board.filled_cells(), SmallField::FILLED);
+            sub_board.set_player_cells(player.other(), field);
+            assert_eq!(sub_board.player_cells(player), field.inverse());
+            assert_eq!(sub_board.player_cells(player.other()), field);
+            assert_eq!(sub_board.occupied_cells(), SmallField::FILLED);
 
             // Complementary fields create filled sub board.
             let mut sub_board =
                 SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
-            sub_board.set_player_field(player.other(), field.inverse());
-            assert_eq!(sub_board.player_field(player), field);
-            assert_eq!(sub_board.player_field(player.other()), field.inverse());
-            assert_eq!(sub_board.filled_cells(), SmallField::FILLED);
+            sub_board.set_player_cells(player.other(), field.inverse());
+            assert_eq!(sub_board.player_cells(player), field);
+            assert_eq!(sub_board.player_cells(player.other()), field.inverse());
+            assert_eq!(sub_board.occupied_cells(), SmallField::FILLED);
         }
     }
 }

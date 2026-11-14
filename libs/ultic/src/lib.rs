@@ -595,11 +595,11 @@ impl ExactSizeIterator for SmallFieldIter {}
 /// Error returned when the same bit is set
 /// in the X and O field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct PlayerOverlapError(pub SmallCell);
+pub struct PlayerOverlapError(pub SmallField);
 
 impl Display for PlayerOverlapError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "both x and o bits set for cell {:?}", self.0)
+        write!(f, "both x and o bits set for cells {:?}", self.0)
     }
 }
 
@@ -612,36 +612,39 @@ impl Error for PlayerOverlapError {}
 pub struct SmallBoard(u32);
 
 impl SmallBoard {
-    pub(crate) const X_FIELD_OFFSET: u8 = 0;
-    pub(crate) const O_FIELD_OFFSET: u8 = 9;
+    // Constants, constructors, and transformers.
 
-    pub(crate) const fn player_field_offset(player: Player) -> u8 {
+    const X_FIELD_OFFSET: u8 = 0;
+    const O_FIELD_OFFSET: u8 = 9;
+
+    const fn player_field_offset(player: Player) -> u8 {
         match player {
-            Player::X => SmallBoard::X_FIELD_OFFSET,
-            Player::O => SmallBoard::O_FIELD_OFFSET,
+            Player::X => Self::X_FIELD_OFFSET,
+            Player::O => Self::O_FIELD_OFFSET,
         }
     }
 
-    pub const EMPTY: Self = SmallBoard(0);
+    /// Empty board; all cells unoccupied.
+    pub const EMPTY: Self = Self(0);
 
-    pub(crate) const fn from_xo_fields_unchecked(x_field: SmallField, o_field: SmallField) -> Self {
-        let x_bits = (x_field.bits() as u32) << SmallBoard::X_FIELD_OFFSET;
-        let o_bits = (o_field.bits() as u32) << SmallBoard::O_FIELD_OFFSET;
-        SmallBoard(x_bits | o_bits)
+    const fn from_xo_fields_unchecked(x_field: SmallField, o_field: SmallField) -> Self {
+        let x_bits = (x_field.0 as u32) << Self::X_FIELD_OFFSET;
+        let o_bits = (o_field.0 as u32) << Self::O_FIELD_OFFSET;
+        Self(x_bits | o_bits)
     }
 
-    pub(crate) const fn from_player_fields_unchecked(
+    const fn from_player_fields_unchecked(
         player_1: Player,
         field_1: SmallField,
         field_2: SmallField,
     ) -> Self {
         match player_1 {
-            Player::X => SmallBoard::from_xo_fields_unchecked(field_1, field_2),
-            Player::O => SmallBoard::from_xo_fields_unchecked(field_2, field_1),
+            Player::X => Self::from_xo_fields_unchecked(field_1, field_2),
+            Player::O => Self::from_xo_fields_unchecked(field_2, field_1),
         }
     }
 
-    /// Create a sub-board from the X and O fields.
+    /// Creates a board from the X and O fields.
     ///
     /// # Errors
     ///
@@ -654,15 +657,13 @@ impl SmallBoard {
     ) -> Result<Self, PlayerOverlapError> {
         let overlap = x_field.bits() & o_field.bits();
         if overlap != 0 {
-            return Err(PlayerOverlapError(
-                SmallCell(overlap.trailing_zeros() as u8),
-            ));
+            return Err(PlayerOverlapError(SmallField(overlap)));
         }
 
-        Ok(SmallBoard::from_xo_fields_unchecked(x_field, o_field))
+        Ok(Self::from_xo_fields_unchecked(x_field, o_field))
     }
 
-    /// Create a sub-board from the player fields.
+    /// Creates a board from the player fields.
     ///
     /// Which field argument is which is controlled by the
     /// `player` argument.
@@ -683,152 +684,179 @@ impl SmallBoard {
         }
     }
 
-    pub const fn try_from_bits(bits: u32) -> Result<Self, PlayerOverlapError> {
-        let x_field = SmallField::from_bits((bits >> SmallBoard::X_FIELD_OFFSET) as u16);
-        let o_field = SmallField::from_bits((bits >> SmallBoard::O_FIELD_OFFSET) as u16);
-        SmallBoard::try_from_xo_fields(x_field, o_field)
-    }
-
-    pub const fn from_player_matrix(players: [[Option<Player>; 3]; 3]) -> Self {
+    /// Constructs a board from a matrix of cell states: X, O, or [`None`].
+    ///
+    /// Argument matrix is ordered by row then by column.
+    pub const fn from_occupant_matrix(players: [[Option<Player>; 3]; 3]) -> Self {
         let x_field = SmallField::from_occupant_matrix(players, Player::X);
         let o_field = SmallField::from_occupant_matrix(players, Player::O);
         SmallBoard::from_xo_fields_unchecked(x_field, o_field)
     }
 
-    pub const fn bits(self) -> u32 {
-        self.0
+    // Values and properties.
+
+    /// Returns a [`SmallField`] of cells occupied by X.
+    pub const fn x_cells(self) -> SmallField {
+        SmallField::from_bits((self.0 >> SmallBoard::X_FIELD_OFFSET) as u16)
     }
 
-    pub const fn to_player_matrix(self) -> [[Option<Player>; 3]; 3] {
+    /// Returns a [`SmallField`] of cells occupied by O.
+    pub const fn o_cells(self) -> SmallField {
+        SmallField((self.0 >> SmallBoard::O_FIELD_OFFSET) as u16)
+    }
+
+    /// Returns a [`SmallField`] of cells occupied by the specified player.
+    pub const fn player_cells(self, player: Player) -> SmallField {
+        let bits = self.0 >> SmallBoard::player_field_offset(player);
+        SmallField::from_bits(bits as u16)
+    }
+
+    /// Returns a [`SmallField`] of cells occupied by either player.
+    pub const fn occupied_cells(self) -> SmallField {
+        let bits = self.x_cells().bits() | self.o_cells().bits();
+        SmallField(bits)
+    }
+
+    /// Returns a [`SmallField`] of cells not occupied by either player.
+    pub const fn unoccupied_cells(self) -> SmallField {
+        self.occupied_cells().inverse()
+    }
+
+    /// Returns [`true`] if the given cell is occupied by either player.
+    pub const fn is_cell_occupied(self, cell: SmallCell) -> bool {
+        self.occupied_cells().is_set(cell)
+    }
+
+    /// Returns [`true`] if the given cell is not occupied by either player.
+    pub const fn is_cell_unoccupied(self, cell: SmallCell) -> bool {
+        !self.is_cell_occupied(cell)
+    }
+
+    /// Returns [`true`] if the given cell is occupied by the given player.
+    pub const fn is_cell_occupied_by(self, cell: SmallCell, player: Player) -> bool {
+        self.player_cells(player).is_set(cell)
+    }
+
+    /// Returns the state of a cell on the board: X, O, or [`None`].
+    pub const fn cell_occupant(self, cell: SmallCell) -> Option<Player> {
+        if self.is_cell_occupied_by(cell, Player::X) {
+            Some(Player::X)
+        } else if self.is_cell_occupied_by(cell, Player::O) {
+            Some(Player::O)
+        } else {
+            None
+        }
+    }
+
+    // Mutation.
+
+    /// Changes the occupancy of the specified cell to X or O.
+    pub const fn set_cell_occupied_by(&mut self, cell: SmallCell, occupant: Player) {
+        self.0 |= (cell.mask() as u32) << Self::player_field_offset(occupant);
+        self.0 &= !(cell.mask() as u32) << Self::player_field_offset(occupant.other());
+    }
+
+    /// Clears X and O from occupying the specified cell.
+    pub const fn clear_cell(&mut self, cell: SmallCell) {
+        const MASK: u32 = !0b1_000_000_001;
+        self.0 &= MASK << cell.offset();
+    }
+
+    /// Changes the occupancy of the specified cell to X, O, or [`None`].
+    pub const fn set_cell_occupant(&mut self, cell: SmallCell, occupant: Option<Player>) {
+        if let Some(occupant) = occupant {
+            self.set_cell_occupied_by(cell, occupant);
+        } else {
+            self.clear_cell(cell);
+        }
+    }
+
+    /// Changes which cells are occupied by the X or O player.
+    ///
+    /// This function overrides cells which are already occupied.
+    pub const fn set_player_cells(&mut self, player: Player, occupied_cells: SmallField) {
+        // Zero bits in other player's field.
+        let mut other_player_field = self.player_cells(player.other());
+        other_player_field.0 &= !occupied_cells.bits();
+
+        *self = SmallBoard::from_player_fields_unchecked(player, occupied_cells, other_player_field)
+    }
+
+    /// Returns [`true`] if no cell is occupied.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Returns [`true`] if every cell is occupied.
+    pub const fn is_filled(self) -> bool {
+        self.occupied_cells().is_filled()
+    }
+
+    /// Returns [`true`] if the specified player has a completion
+    /// on the board.
+    pub const fn is_player_winner(self, player: Player) -> bool {
+        self.player_cells(player).is_complete()
+    }
+
+    /// If any player has a completion on the board, returns
+    /// the winning player. X is checked first. Returns [`None`] otherwise.
+    pub const fn winner(self) -> Option<Player> {
+        if self.is_player_winner(Player::X) {
+            Some(Player::X)
+        } else if self.is_player_winner(Player::O) {
+            Some(Player::O)
+        } else {
+            None
+        }
+    }
+
+    /// Returns cells which are either occupied by
+    /// the given player or unoccupied (the player's potential occupancy).
+    pub const fn player_potential(self, player: Player) -> SmallField {
+        let field_bits = self.player_cells(player).0 | !self.player_cells(player.other()).0;
+        SmallField::from_bits(field_bits)
+    }
+
+    /// Returns [`true`] if the specified player has the potential
+    /// to get a completion on the board.
+    pub const fn player_can_win(self, player: Player) -> bool {
+        self.player_potential(player).is_complete()
+    }
+
+    /// Return which cells, when filled by the given player,
+    /// result in a winning game for that player.
+    ///
+    /// If the board is already won by the player, all empty spaces will be treated
+    /// as a winning space.
+    ///
+    /// If the board is already won by the opponent, this function still returns the
+    /// cells which result in a completion by the specified player.
+    pub const fn player_winning_cells(self, player: Player) -> SmallField {
+        let winning_cells = self.player_cells(player).completion_cells();
+        SmallField(winning_cells.0 & !self.occupied_cells().0)
+    }
+
+    /// Returns true if it is impossible for either X or O to win. The board may
+    /// still be playable if there are unfilled spaces. Contrast [`is_filled`](Self::is_filled).
+    pub const fn is_cat(self) -> bool {
+        !self.player_can_win(Player::X) && !self.player_can_win(Player::O)
+    }
+
+    // Converters.
+
+    /// Return a 3x3 matrix of the occupants of the board's cells: X, O, or [`None`].
+    ///
+    /// Ordered by row, then by column.
+    pub const fn to_occupant_matrix(self) -> [[Option<Player>; 3]; 3] {
         let mut matrix = [[None; 3]; 3];
         let mut i = 0;
         while i < 9 {
             let space = SmallCell::ALL[i];
             matrix[space.row().value() as usize][space.col().value() as usize] =
-                self.cell_player(space);
+                self.cell_occupant(space);
             i += 1;
         }
         matrix
-    }
-
-    pub const fn x_field(self) -> SmallField {
-        SmallField::from_bits(self.0 as u16)
-    }
-
-    pub const fn o_field(self) -> SmallField {
-        SmallField((self.0 >> SmallBoard::O_FIELD_OFFSET) as u16)
-    }
-
-    pub const fn player_field(self, player: Player) -> SmallField {
-        let bits = self.0 >> SmallBoard::player_field_offset(player);
-        SmallField::from_bits(bits as u16)
-    }
-
-    pub const fn filled_cells(self) -> SmallField {
-        let bits = self.x_field().bits() | self.o_field().bits();
-        SmallField(bits)
-    }
-
-    pub const fn unfilled_cells(self) -> SmallField {
-        let bits = !(self.x_field().bits() | self.o_field().bits());
-        SmallField::from_bits(bits)
-    }
-
-    pub const fn is_cell_occupied(self, cell_index: SmallCell) -> bool {
-        self.filled_cells().is_set(cell_index)
-    }
-
-    pub const fn is_cell_empty(self, cell_index: SmallCell) -> bool {
-        !self.is_cell_occupied(cell_index)
-    }
-
-    pub const fn is_cell_occupied_by(self, cell_index: SmallCell, player: Player) -> bool {
-        self.player_field(player).is_set(cell_index)
-    }
-
-    pub const fn cell_player(self, cell_index: SmallCell) -> Option<Player> {
-        if self.is_cell_occupied_by(cell_index, Player::X) {
-            Some(Player::X)
-        } else if self.is_cell_occupied_by(cell_index, Player::O) {
-            Some(Player::O)
-        } else {
-            None
-        }
-    }
-
-    /// Replace the bit field for the X or O player. Set bits in the
-    /// provided field 0 out bits in the other player's field, since only
-    /// one player can occupy each space.
-    pub const fn set_player_field(&mut self, player: Player, field: SmallField) {
-        // Zero bits in other player's field.
-        let mut other_player_field = self.player_field(player.other());
-        other_player_field.0 &= !field.bits();
-
-        *self = SmallBoard::from_player_fields_unchecked(player, field, other_player_field)
-    }
-
-    /// Mark a space as occupied by a certain player.
-    pub const fn set_cell_played(&mut self, cell_index: SmallCell, player: Player) {
-        let mask = cell_index.mask() as u32;
-        let player_field_offset = SmallBoard::player_field_offset(player);
-        let other_player_field_offset = SmallBoard::player_field_offset(player.other());
-        self.0 |= mask << player_field_offset;
-        self.0 &= !(mask << other_player_field_offset);
-    }
-
-    pub const fn set_cell_empty(&mut self, cell_index: SmallCell) {
-        let mask = cell_index.mask() as u32;
-        self.0 &= !(mask | (mask << SmallBoard::O_FIELD_OFFSET));
-    }
-
-    pub const fn is_filled(self) -> bool {
-        self.filled_cells().is_filled()
-    }
-
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
-    pub const fn is_winner(self, player: Player) -> bool {
-        self.player_field(player).is_complete()
-    }
-
-    pub const fn winner(self) -> Option<Player> {
-        if self.is_winner(Player::X) {
-            Some(Player::X)
-        } else if self.is_winner(Player::O) {
-            Some(Player::O)
-        } else {
-            None
-        }
-    }
-
-    /// Return a field of spaces which are either occupied by
-    /// the given player or unoccupied.
-    pub const fn player_potential(self, player: Player) -> SmallField {
-        let field_bits =
-            self.player_field(player).bits() | !self.player_field(player.other()).bits();
-        SmallField::from_bits(field_bits)
-    }
-
-    pub const fn player_can_win(self, player: Player) -> bool {
-        self.player_potential(player).is_complete()
-    }
-
-    /// Returns true if it is impossible for either X or O to win. The board may
-    /// still be playable if there are unfilled spaces.
-    pub const fn is_cat(self) -> bool {
-        !self.player_can_win(Player::X) && !self.player_can_win(Player::O)
-    }
-
-    /// Return which spaces, when filled by the given player,
-    /// result in a winning game.
-    ///
-    /// Note: if the game is already won, all spaces will be treated
-    /// as a winning space.
-    pub const fn player_winning_spaces(self, player: Player) -> SmallField {
-        let winning_cells = self.player_field(player).completion_cells();
-        SmallField(winning_cells.bits() & !self.filled_cells().bits())
     }
 }
 
@@ -841,10 +869,10 @@ impl Default for SmallBoard {
 impl Debug for SmallBoard {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut players = [None; 9];
-        for x_cell in self.x_field() {
+        for x_cell in self.x_cells() {
             players[x_cell.0 as usize] = Some(Player::X);
         }
-        for o_cell in self.o_field() {
+        for o_cell in self.o_cells() {
             players[o_cell.0 as usize] = Some(Player::O);
         }
         for (i, player) in players.iter().enumerate() {
@@ -864,10 +892,10 @@ impl Debug for SmallBoard {
 impl Display for SmallBoard {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut players = [None; 9];
-        for x_cell in self.x_field() {
+        for x_cell in self.x_cells() {
             players[x_cell.0 as usize] = Some(Player::X);
         }
-        for o_cell in self.o_field() {
+        for o_cell in self.o_cells() {
             players[o_cell.0 as usize] = Some(Player::O);
         }
         for (i, player) in players.iter().enumerate() {
@@ -955,9 +983,7 @@ impl ResultsBoard {
     ) -> Result<Self, PlayerOverlapError> {
         let overlap = x_field.bits() & o_field.bits();
         if overlap != 0 {
-            return Err(PlayerOverlapError(
-                SmallCell(overlap.trailing_zeros() as u8),
-            ));
+            return Err(PlayerOverlapError(SmallField(overlap)));
         }
 
         Ok(ResultsBoard::from_xo_fields_unchecked(
@@ -1765,9 +1791,9 @@ impl GameBoard {
 
     pub const fn set_sub_board(&mut self, sub_board_index: SmallCell, sub_board: SmallBoard) {
         self.x_field
-            .set_sub_field(sub_board_index, sub_board.x_field());
+            .set_sub_field(sub_board_index, sub_board.x_cells());
         self.o_field
-            .set_sub_field(sub_board_index, sub_board.o_field());
+            .set_sub_field(sub_board_index, sub_board.o_cells());
         self.update_sub_board_result(sub_board_index, sub_board);
     }
 
@@ -1775,7 +1801,7 @@ impl GameBoard {
         let sub_board_index = cell_index.sub_board_index();
         let sub_board_space = cell_index.sub_cell_index();
         let mut sub_board = self.sub_board(sub_board_index);
-        sub_board.set_cell_played(sub_board_space, player);
+        sub_board.set_cell_occupied_by(sub_board_space, player);
         self.set_sub_board(sub_board_index, sub_board);
     }
 
@@ -1791,7 +1817,7 @@ impl GameBoard {
         }
         let sub_board_index = cell_index.sub_board_index();
         let sub_board = self.sub_board(sub_board_index);
-        if sub_board.is_winner(player) {
+        if sub_board.is_player_winner(player) {
             self.results.set_cell_played(sub_board_index, player);
         } else if sub_board.is_filled() {
             self.results.set_cell_blocked(sub_board_index);
@@ -1802,7 +1828,7 @@ impl GameBoard {
         let sub_board_index = cell_index.sub_board_index();
         let sub_board_space = cell_index.sub_cell_index();
         let mut sub_board = self.sub_board(sub_board_index);
-        sub_board.set_cell_empty(sub_board_space);
+        sub_board.clear_cell(sub_board_space);
         self.set_sub_board(sub_board_index, sub_board);
     }
 
@@ -2097,7 +2123,7 @@ impl GameState {
         };
 
         let sub_board = self.board.sub_board(required_sub_board);
-        let open_cells_bits = sub_board.filled_cells().inverse().0 as u128;
+        let open_cells_bits = sub_board.occupied_cells().inverse().0 as u128;
 
         BigField(open_cells_bits << (required_sub_board.0 * 9))
     }
@@ -2150,7 +2176,7 @@ impl GameState {
     }
 
     pub fn sub_winning(self, player: Player) -> BigField {
-        BigField::from_index_fn(|index| self.board.sub_board(index).player_winning_spaces(player))
+        BigField::from_index_fn(|index| self.board.sub_board(index).player_winning_cells(player))
     }
 
     pub const fn free_play(self) -> BigField {
@@ -2226,7 +2252,7 @@ impl Display for GameState {
                         write!(f, " ")?;
                     }
                 } else {
-                    if let Some(occupant) = sub_board.cell_player(sub_cell_index) {
+                    if let Some(occupant) = sub_board.cell_occupant(sub_cell_index) {
                         write!(f, "{occupant}")?;
                     } else {
                         write!(f, ".")?;

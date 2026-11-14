@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::{GameCellField, GameCellIndex, GameLineIndex, Player, playout::Agent};
+use crate::{BigField, GameCellIndex, GameLineIndex, Player, playout::Agent};
 
 use super::PlayoutSnapshot;
 
@@ -57,10 +57,10 @@ impl Agent for FirstOptionAgent {
 
 #[derive(Default)]
 struct DefensiveAgentFields {
-    riskless_winning: GameCellField,
-    riskless: GameCellField,
-    riskful_winning: GameCellField,
-    riskful: GameCellField,
+    riskless_winning: BigField,
+    riskless: BigField,
+    riskful_winning: BigField,
+    riskful: BigField,
 }
 
 impl DefensiveAgentFields {
@@ -77,8 +77,8 @@ impl DefensiveAgentFields {
             let sub_cell_index = cell.sub_cell_index();
 
             let mut sub_board = game_state.board().sub_board(sub_board_index);
-            sub_board.set_cell_played(sub_cell_index, game_state.turn);
-            let is_sub_win = sub_board.is_winner(game_state.turn);
+            sub_board.set_cell_occupied_by(sub_cell_index, game_state.turn);
+            let is_sub_win = sub_board.is_player_winner(game_state.turn);
             let is_benefit_opponent = 'opp: {
                 if game_state.is_sub_board_closed(sub_cell_index) {
                     // Gives opponent chance to play anywhere.

@@ -3,7 +3,7 @@
 
 use std::{error::Error, fmt::Display};
 
-use crate::{GameCellField, GameCellIndex, GameState, PlayCellError, Player};
+use crate::{BigField, GameCellIndex, GameState, PlayCellError, Player};
 
 /// Built-in agents.
 pub mod agents;
@@ -37,7 +37,7 @@ impl Display for PlayoutOutcome {
 pub struct PlayoutSnapshot {
     turn_index: usize,
     game_state: GameState,
-    legal_cells: GameCellField,
+    legal_cells: BigField,
 }
 
 impl PlayoutSnapshot {
@@ -67,7 +67,7 @@ impl PlayoutSnapshot {
         &self.game_state
     }
 
-    pub const fn legal_cells(&self) -> GameCellField {
+    pub const fn legal_cells(&self) -> BigField {
         self.legal_cells
     }
 
@@ -123,7 +123,7 @@ impl Error for HistoryFromPlaysError {}
 pub struct PlayoutHistory {
     played_cells: Vec<GameCellIndex>,
     game_state: GameState,
-    legal_cells: GameCellField,
+    legal_cells: BigField,
 }
 
 impl PlayoutHistory {
@@ -177,7 +177,7 @@ impl PlayoutHistory {
         &self.game_state
     }
 
-    pub fn legal_cells(&self) -> GameCellField {
+    pub fn legal_cells(&self) -> BigField {
         self.legal_cells
     }
 
