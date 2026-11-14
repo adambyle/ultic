@@ -2,15 +2,15 @@ use super::*;
 
 #[test]
 fn line_index_out_of_range() {
-    assert!(LineIndex::try_from_value(0).is_some());
-    assert!(LineIndex::try_from_value(2).is_some());
-    assert!(LineIndex::try_from_value(3).is_none());
+    assert!(SmallIndex::try_from_value(0).is_some());
+    assert!(SmallIndex::try_from_value(2).is_some());
+    assert!(SmallIndex::try_from_value(3).is_none());
 }
 
 #[test]
 fn cell_index_offset_round_trip() {
     for offset in 0..9 {
-        let Some(cell_index) = CellIndex::try_from_field_offset(offset) else {
+        let Some(cell_index) = SmallCell::try_from_field_offset(offset) else {
             panic!("Valid cell index {offset} failed");
         };
         assert_eq!(cell_index.field_offset(), offset);
@@ -19,9 +19,9 @@ fn cell_index_offset_round_trip() {
 
 #[test]
 fn cell_index_row_col_round_trip() {
-    for row in LineIndex::ALL {
-        for col in LineIndex::ALL {
-            let cell_index = CellIndex::from_row_col(row, col);
+    for row in SmallIndex::ALL {
+        for col in SmallIndex::ALL {
+            let cell_index = SmallCell::from_row_col(row, col);
             assert_eq!(cell_index.row(), row);
             assert_eq!(cell_index.col(), col);
         }
@@ -31,72 +31,34 @@ fn cell_index_row_col_round_trip() {
 #[test]
 fn cell_index_row_col_match_offset() {
     // Rows.
-    assert_eq!(CellIndex(0).row(), LineIndex(0));
-    assert_eq!(CellIndex(1).row(), LineIndex(0));
-    assert_eq!(CellIndex(2).row(), LineIndex(0));
-    assert_eq!(CellIndex(3).row(), LineIndex(1));
-    assert_eq!(CellIndex(4).row(), LineIndex(1));
-    assert_eq!(CellIndex(5).row(), LineIndex(1));
-    assert_eq!(CellIndex(6).row(), LineIndex(2));
-    assert_eq!(CellIndex(7).row(), LineIndex(2));
-    assert_eq!(CellIndex(8).row(), LineIndex(2));
+    assert_eq!(SmallCell(0).row(), SmallIndex(0));
+    assert_eq!(SmallCell(1).row(), SmallIndex(0));
+    assert_eq!(SmallCell(2).row(), SmallIndex(0));
+    assert_eq!(SmallCell(3).row(), SmallIndex(1));
+    assert_eq!(SmallCell(4).row(), SmallIndex(1));
+    assert_eq!(SmallCell(5).row(), SmallIndex(1));
+    assert_eq!(SmallCell(6).row(), SmallIndex(2));
+    assert_eq!(SmallCell(7).row(), SmallIndex(2));
+    assert_eq!(SmallCell(8).row(), SmallIndex(2));
 
     // Cols.
-    assert_eq!(CellIndex(0).col(), LineIndex(0));
-    assert_eq!(CellIndex(1).col(), LineIndex(1));
-    assert_eq!(CellIndex(2).col(), LineIndex(2));
-    assert_eq!(CellIndex(3).col(), LineIndex(0));
-    assert_eq!(CellIndex(4).col(), LineIndex(1));
-    assert_eq!(CellIndex(5).col(), LineIndex(2));
-    assert_eq!(CellIndex(6).col(), LineIndex(0));
-    assert_eq!(CellIndex(7).col(), LineIndex(1));
-    assert_eq!(CellIndex(8).col(), LineIndex(2));
-
-    // Offsets.
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(0), LineIndex(0)).field_offset(),
-        0
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(0), LineIndex(1)).field_offset(),
-        1
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(0), LineIndex(2)).field_offset(),
-        2
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(1), LineIndex(0)).field_offset(),
-        3
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(1), LineIndex(1)).field_offset(),
-        4
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(1), LineIndex(2)).field_offset(),
-        5
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(2), LineIndex(0)).field_offset(),
-        6
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(2), LineIndex(1)).field_offset(),
-        7
-    );
-    assert_eq!(
-        CellIndex::from_row_col(LineIndex(2), LineIndex(2)).field_offset(),
-        8
-    );
+    assert_eq!(SmallCell(0).col(), SmallIndex(0));
+    assert_eq!(SmallCell(1).col(), SmallIndex(1));
+    assert_eq!(SmallCell(2).col(), SmallIndex(2));
+    assert_eq!(SmallCell(3).col(), SmallIndex(0));
+    assert_eq!(SmallCell(4).col(), SmallIndex(1));
+    assert_eq!(SmallCell(5).col(), SmallIndex(2));
+    assert_eq!(SmallCell(6).col(), SmallIndex(0));
+    assert_eq!(SmallCell(7).col(), SmallIndex(1));
+    assert_eq!(SmallCell(8).col(), SmallIndex(2));
 }
 
 #[test]
 fn cell_field_bools_round_trip() {
-    for bits in 0..=CellField::FILLED_BITS {
-        let matrix = CellField(bits).to_bool_matrix();
-        let cell_field = CellField::from_bool_matrix(matrix);
-        assert_eq!(cell_field, CellField(bits));
+    for bits in 0..=SmallField::FILLED_BITS {
+        let matrix = SmallField(bits).to_bool_matrix();
+        let cell_field = SmallField::from_bool_matrix(matrix);
+        assert_eq!(cell_field, SmallField(bits));
     }
 }
 
@@ -166,8 +128,8 @@ fn cell_field_bools_match_bits() {
     ];
 
     for (matrix, bits) in cases {
-        let cell_field = CellField::from_bool_matrix(matrix);
-        assert_eq!(cell_field, CellField(bits))
+        let cell_field = SmallField::from_bool_matrix(matrix);
+        assert_eq!(cell_field, SmallField(bits))
     }
 }
 
@@ -196,16 +158,16 @@ fn cell_field_players_match_bits() {
         ];
 
         for (matrix, bits) in cases {
-            let cell_field = CellField::from_player_matrix(matrix, player);
-            assert_eq!(cell_field, CellField(bits))
+            let cell_field = SmallField::from_player_matrix(matrix, player);
+            assert_eq!(cell_field, SmallField(bits))
         }
     }
 }
 
 #[test]
 fn cell_field_inverse_high_bits_unset() {
-    for bits in 0..=CellField::FILLED_BITS {
-        let inverse = CellField(bits).inverse();
+    for bits in 0..=SmallField::FILLED_BITS {
+        let inverse = SmallField(bits).inverse();
         assert_eq!(inverse.bits() >> 9, 0);
     }
 }
@@ -226,39 +188,39 @@ fn cell_field_single_bit_offset() {
 
     for (bits, offset) in cases {
         // Bit at offset is 1.
-        let cell_field = CellField(bits);
-        assert!(cell_field.is_set(CellIndex(offset)));
+        let cell_field = SmallField(bits);
+        assert!(cell_field.is_set(SmallCell(offset)));
 
         // All other bits are 0.
         for other_offset in 0..9 {
             if other_offset == offset {
                 continue;
             }
-            assert!(!cell_field.is_set(CellIndex(other_offset)));
+            assert!(!cell_field.is_set(SmallCell(other_offset)));
         }
     }
 }
 
 #[test]
 fn cell_field_mixed_bits() {
-    let cell_field = CellField(0b101_010_011);
+    let cell_field = SmallField(0b101_010_011);
 
-    assert!(cell_field.is_set(CellIndex(0)));
-    assert!(cell_field.is_set(CellIndex(1)));
-    assert!(!cell_field.is_set(CellIndex(2)));
-    assert!(!cell_field.is_set(CellIndex(3)));
-    assert!(cell_field.is_set(CellIndex(4)));
-    assert!(!cell_field.is_set(CellIndex(5)));
-    assert!(cell_field.is_set(CellIndex(6)));
-    assert!(!cell_field.is_set(CellIndex(7)));
-    assert!(cell_field.is_set(CellIndex(8)));
+    assert!(cell_field.is_set(SmallCell(0)));
+    assert!(cell_field.is_set(SmallCell(1)));
+    assert!(!cell_field.is_set(SmallCell(2)));
+    assert!(!cell_field.is_set(SmallCell(3)));
+    assert!(cell_field.is_set(SmallCell(4)));
+    assert!(!cell_field.is_set(SmallCell(5)));
+    assert!(cell_field.is_set(SmallCell(6)));
+    assert!(!cell_field.is_set(SmallCell(7)));
+    assert!(cell_field.is_set(SmallCell(8)));
 }
 
 #[test]
 fn cell_field_set() {
     for offset in 0..9 {
-        let mut cell_field = CellField(0);
-        let cell_index = CellIndex(offset);
+        let mut cell_field = SmallField(0);
+        let cell_index = SmallCell(offset);
         cell_field.set(cell_index, true);
         assert!(cell_field.is_set(cell_index));
 
@@ -267,7 +229,7 @@ fn cell_field_set() {
             if offset == other_offset {
                 continue;
             }
-            assert!(!cell_field.is_set(CellIndex(other_offset)));
+            assert!(!cell_field.is_set(SmallCell(other_offset)));
         }
     }
 }
@@ -275,8 +237,8 @@ fn cell_field_set() {
 #[test]
 fn cell_field_unset() {
     for offset in 0..9 {
-        let mut cell_field = CellField(0b111_111_111);
-        let cell_index = CellIndex(offset);
+        let mut cell_field = SmallField(0b111_111_111);
+        let cell_index = SmallCell(offset);
         cell_field.set(cell_index, false);
         assert!(!cell_field.is_set(cell_index));
 
@@ -285,18 +247,18 @@ fn cell_field_unset() {
             if offset == other_offset {
                 continue;
             }
-            assert!(cell_field.is_set(CellIndex(other_offset)));
+            assert!(cell_field.is_set(SmallCell(other_offset)));
         }
     }
 }
 
 #[test]
 fn cell_field_toggle() {
-    let cell_field = CellField(0b101_010_011);
+    let cell_field = SmallField(0b101_010_011);
     let inverse = cell_field.inverse();
     for offset in 0..9 {
         let mut cell_field = cell_field;
-        let cell_index = CellIndex(offset);
+        let cell_index = SmallCell(offset);
         cell_field.toggle(cell_index);
         assert_eq!(cell_field.is_set(cell_index), inverse.is_set(cell_index));
     }
@@ -304,13 +266,13 @@ fn cell_field_toggle() {
 
 #[test]
 fn cell_field_complete() {
-    for bits in 0..=CellField::FILLED_BITS {
-        let cell_field = CellField(bits);
+    for bits in 0..=SmallField::FILLED_BITS {
+        let cell_field = SmallField(bits);
 
         // Test if is complete via brute force.
         // Assumption: CellField::LINES are correct.
         let is_complete = 'c: {
-            for line in CellField::COMPLETIONS {
+            for line in SmallField::COMPLETIONS {
                 if cell_field.bits() & line.bits() == line.bits() {
                     break 'c true;
                 }
@@ -325,8 +287,8 @@ fn cell_field_complete() {
 
 #[test]
 fn cell_field_winning_cells() {
-    for bits in 0..=CellField::FILLED_BITS {
-        let cell_field = CellField(bits);
+    for bits in 0..=SmallField::FILLED_BITS {
+        let cell_field = SmallField(bits);
         let winning_cells = cell_field.winning_cells();
         if cell_field.is_complete() {
             // ALL bits not in field should still say win.
@@ -348,15 +310,15 @@ fn cell_field_winning_cells() {
 
 #[test]
 fn sub_board_xo_fields_round_trip() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Bit overlap invalid.
             if x_bits & o_bits != 0 {
                 continue;
             }
 
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let sub_board = SubBoard::from_xo_fields_unchecked(x_field, o_field);
             assert_eq!(sub_board.x_field(), x_field);
             assert_eq!(sub_board.o_field(), o_field);
@@ -366,15 +328,15 @@ fn sub_board_xo_fields_round_trip() {
 
 #[test]
 fn sub_board_player_fields_eq_xo_fields() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Bit overlap invalid.
             if x_bits & o_bits != 0 {
                 continue;
             }
 
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
 
             assert_eq!(
                 SubBoard::from_xo_fields_unchecked(x_field, o_field),
@@ -390,10 +352,10 @@ fn sub_board_player_fields_eq_xo_fields() {
 
 #[test]
 fn sub_board_reject_overlapping_fields() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let result_xo = SubBoard::try_from_xo_fields(x_field, o_field);
             let result_px = SubBoard::try_from_player_fields(Player::X, x_field, o_field);
             let result_po = SubBoard::try_from_player_fields(Player::O, o_field, x_field);
@@ -435,11 +397,11 @@ fn sub_board_reject_invalid_bits() {
 
 #[test]
 fn sub_board_player_matrix_round_trip() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
@@ -453,11 +415,11 @@ fn sub_board_player_matrix_round_trip() {
 
 #[test]
 fn sub_board_player_matrix_from_bits() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
@@ -486,11 +448,11 @@ fn sub_board_player_matrix_from_bits() {
 
 #[test]
 fn sub_board_variable_player_field() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
@@ -503,11 +465,11 @@ fn sub_board_variable_player_field() {
 
 #[test]
 fn sub_board_filled_cells() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
@@ -520,16 +482,16 @@ fn sub_board_filled_cells() {
 
 #[test]
 fn sub_board_unfilled_cells() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
-            let unfilled_bits = !(x_bits | o_bits) & CellField::FILLED_BITS;
+            let unfilled_bits = !(x_bits | o_bits) & SmallField::FILLED_BITS;
             assert_eq!(sub_board.unfilled_cells().0, unfilled_bits);
         }
     }
@@ -537,18 +499,18 @@ fn sub_board_unfilled_cells() {
 
 #[test]
 fn sub_board_cell_occupancy() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
             for offset in 0..9 {
                 // Manual offset/mask check.
-                let cell_index = CellIndex(offset);
+                let cell_index = SmallCell(offset);
                 let mask = 1 << offset;
                 let is_x = x_bits & mask != 0;
                 let is_o = o_bits & mask != 0;
@@ -579,33 +541,36 @@ fn sub_board_cell_occupancy() {
 
 #[test]
 fn sub_board_set_field() {
-    for field_bits in 0..=CellField::FILLED_BITS {
+    for field_bits in 0..=SmallField::FILLED_BITS {
         for player in Player::EACH {
-            let field = CellField(field_bits);
+            let field = SmallField(field_bits);
 
             // Completely zero out other field.
             let mut sub_board =
-                SubBoard::from_player_fields_unchecked(player, field, CellField::EMPTY);
+                SubBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
             sub_board.set_player_field(player.other(), field);
-            assert_eq!(sub_board.player_field(player), CellField::EMPTY);
+            assert_eq!(sub_board.player_field(player), SmallField::EMPTY);
             assert_eq!(sub_board.player_field(player.other()), field);
             assert_eq!(sub_board.filled_cells(), field);
 
             // Zero out part of other field.
-            let mut sub_board =
-                SubBoard::from_player_fields_unchecked(player, CellField::FILLED, CellField::EMPTY);
+            let mut sub_board = SubBoard::from_player_fields_unchecked(
+                player,
+                SmallField::FILLED,
+                SmallField::EMPTY,
+            );
             sub_board.set_player_field(player.other(), field);
             assert_eq!(sub_board.player_field(player), field.inverse());
             assert_eq!(sub_board.player_field(player.other()), field);
-            assert_eq!(sub_board.filled_cells(), CellField::FILLED);
+            assert_eq!(sub_board.filled_cells(), SmallField::FILLED);
 
             // Complementary fields create filled sub board.
             let mut sub_board =
-                SubBoard::from_player_fields_unchecked(player, field, CellField::EMPTY);
+                SubBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
             sub_board.set_player_field(player.other(), field.inverse());
             assert_eq!(sub_board.player_field(player), field);
             assert_eq!(sub_board.player_field(player.other()), field.inverse());
-            assert_eq!(sub_board.filled_cells(), CellField::FILLED);
+            assert_eq!(sub_board.filled_cells(), SmallField::FILLED);
         }
     }
 }
@@ -622,11 +587,11 @@ fn sub_board_set_cell_empty() {
 
 #[test]
 fn sub_board_is_filled() {
-    for x_bits in 0..=CellField::FILLED_BITS {
-        for o_bits in 0..=CellField::FILLED_BITS {
+    for x_bits in 0..=SmallField::FILLED_BITS {
+        for o_bits in 0..=SmallField::FILLED_BITS {
             // Only valid boards tested.
-            let x_field = CellField(x_bits);
-            let o_field = CellField(o_bits);
+            let x_field = SmallField(x_bits);
+            let o_field = SmallField(o_bits);
             let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };

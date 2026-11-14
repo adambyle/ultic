@@ -1,22 +1,8 @@
-//! High-performance ultimate tic-tac-toe implementation.
-//!
-//! Terms used in the codebase:
-//!   - _player_: X or O
-//!   - _cell_: A single occupable space on a game board.
-//!     The overall results board also has 9 cells.
-//!   - _field_: A bitfield representing a single player's occupied cells.
-//!   - _sub-board_: A regular-sized tic-tac-toe board.
-//!   - _game board_: The full 81x81 board.
-//!   - _results board_: A regular-sized tic-tac-toe board representing the
-//!     result of each sub board (no winner, X, O, or cat). The result of this
-//!     determines the overall result.
-//!
-//! A cell is assumed to be on a 3x3 sub-board, and can also represent an
-//! index into sub-boards of a game board. A game cell is on a 9x9 game board.
+//! High-performance engine for Ultimate Tic-Tac-Toe.
 
 use std::{
     error::Error,
-    fmt::{Debug, Display},
+    fmt::{self, Debug, Display, Formatter},
     ops::{BitAnd, BitOr, BitXor, Not},
 };
 
@@ -27,6 +13,7 @@ pub use playout::{Playout, PlayoutOutcome, Simulate, agents};
 #[cfg(test)]
 mod tests;
 
+/// Cell occupant or turn-taker: X or O.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum Player {
@@ -35,208 +22,226 @@ pub enum Player {
 }
 
 impl Player {
-    pub const EACH: [Self; 2] = [Player::X, Player::O];
+    /// Array of X then O.
+    pub const EACH: [Self; 2] = [Self::X, Self::O];
 
+    /// The opposing player.
     pub const fn other(self) -> Self {
         match self {
-            Player::X => Player::O,
-            Player::O => Player::X,
+            Self::X => Self::O,
+            Self::O => Self::X,
         }
     }
 }
 
 impl Display for Player {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "{self:?}")
     }
 }
 
-/// A row or column index (0-2).
+/// Index of a row or column on a small (3x3) board.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct LineIndex(u8);
+pub struct SmallIndex(u8);
 
-impl LineIndex {
-    pub const ALL: [Self; 3] = [LineIndex(0), LineIndex(1), LineIndex(2)];
-    pub const CENTER: Self = LineIndex(1);
+impl SmallIndex {
+    // Constants, constructors and transformers.
 
+    /// Validates a row or column number (0-2).
     pub const fn try_from_value(value: u8) -> Option<Self> {
         if value < 3 {
-            Some(LineIndex(value))
+            Some(SmallIndex(value))
         } else {
             None
         }
     }
 
+    /// Valid small indices in order.
+    pub const ALL: [Self; 3] = [Self(0), Self(1), Self(2)];
+
+    /// Index of a small board's center row or column.
+    pub const CENTER: Self = Self(1);
+
+    /// Mirror image row or column index.
+    pub const fn opposite(self) -> Self {
+        Self(2 - self.0)
+    }
+
+    // Values and properties.
+
+    /// Row or column number.
     pub const fn value(self) -> u8 {
         self.0
     }
 
+    /// Returns [`true`] if index describes edge row or columns.
     pub const fn is_outer(self) -> bool {
         self.0 == 0 || self.0 == 2
     }
 
+    /// Returns [`true`] if the index is [`SmallIndex::CENTER`].
     pub const fn is_center(self) -> bool {
         self.0 == 1
     }
 }
 
-/// An index into a 3x3 game board.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CellIndex(u8);
+/// Space in a small (3x3) board.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SmallCell(u8);
 
-impl CellIndex {
-    pub const CENTER: Self = CellIndex::from_row_col(LineIndex(1), LineIndex(1));
+impl SmallCell {
+    // Constants, constructors and transformers.
+
+    /// Center cell of a small board.
+    pub const CENTER: Self = Self::from_row_col(SmallIndex::CENTER, SmallIndex::CENTER);
+
+    /// All corner cells of a small board.
     pub const CORNERS: [Self; 4] = [
-        CellIndex::from_row_col(LineIndex(0), LineIndex(0)),
-        CellIndex::from_row_col(LineIndex(0), LineIndex(2)),
-        CellIndex::from_row_col(LineIndex(2), LineIndex(0)),
-        CellIndex::from_row_col(LineIndex(2), LineIndex(2)),
+        Self::from_row_col(SmallIndex(0), SmallIndex(0)),
+        Self::from_row_col(SmallIndex(0), SmallIndex(2)),
+        Self::from_row_col(SmallIndex(2), SmallIndex(0)),
+        Self::from_row_col(SmallIndex(2), SmallIndex(2)),
     ];
+
+    /// All edge cells of a small board (excludes corners).
     pub const EDGES: [Self; 4] = [
-        CellIndex::from_row_col(LineIndex(0), LineIndex(1)),
-        CellIndex::from_row_col(LineIndex(1), LineIndex(0)),
-        CellIndex::from_row_col(LineIndex(1), LineIndex(2)),
-        CellIndex::from_row_col(LineIndex(2), LineIndex(1)),
+        Self::from_row_col(SmallIndex::CENTER, SmallIndex(0)),
+        Self::from_row_col(SmallIndex::CENTER, SmallIndex(2)),
+        Self::from_row_col(SmallIndex(0), SmallIndex::CENTER),
+        Self::from_row_col(SmallIndex(2), SmallIndex::CENTER),
     ];
 
+    /// All cells of a small board, in row then column order.
     pub const ALL: [Self; 9] = [
-        CellIndex::from_row_col(LineIndex(0), LineIndex(0)),
-        CellIndex::from_row_col(LineIndex(0), LineIndex(1)),
-        CellIndex::from_row_col(LineIndex(0), LineIndex(2)),
-        CellIndex::from_row_col(LineIndex(1), LineIndex(0)),
-        CellIndex::from_row_col(LineIndex(1), LineIndex(1)),
-        CellIndex::from_row_col(LineIndex(1), LineIndex(2)),
-        CellIndex::from_row_col(LineIndex(2), LineIndex(0)),
-        CellIndex::from_row_col(LineIndex(2), LineIndex(1)),
-        CellIndex::from_row_col(LineIndex(2), LineIndex(2)),
+        Self::from_row_col(SmallIndex(0), SmallIndex(0)),
+        Self::from_row_col(SmallIndex(0), SmallIndex(1)),
+        Self::from_row_col(SmallIndex(0), SmallIndex(2)),
+        Self::from_row_col(SmallIndex(1), SmallIndex(0)),
+        Self::from_row_col(SmallIndex(1), SmallIndex(1)),
+        Self::from_row_col(SmallIndex(1), SmallIndex(2)),
+        Self::from_row_col(SmallIndex(2), SmallIndex(0)),
+        Self::from_row_col(SmallIndex(2), SmallIndex(1)),
+        Self::from_row_col(SmallIndex(2), SmallIndex(2)),
     ];
 
-    pub const fn from_row_col(row: LineIndex, col: LineIndex) -> Self {
-        CellIndex(3 * row.value() + col.value())
+    /// Returns the cell with the given bit offset in a [`SmallField`].s
+    pub const fn try_from_offset(offset: u8) -> Option<Self> {
+        if offset < 9 { Some(Self(offset)) } else { None }
     }
 
-    /// Derive the cell index from the bit offset into a cell field.
-    pub const fn try_from_field_offset(field_offset: u8) -> Option<Self> {
-        if field_offset < 9 {
-            Some(CellIndex(field_offset))
+    /// Returns the cell with the given row and column index.
+    pub const fn from_row_col(row: SmallIndex, col: SmallIndex) -> Self {
+        Self(3 * row.value() + col.value())
+    }
+
+    /// Returns the cell with the given row and column number.
+    pub const fn try_from_row_col(row: u8, col: u8) -> Option<Self> {
+        if row < 3 && col < 3 {
+            Some(Self(row * 3 + col))
         } else {
             None
         }
     }
 
-    /// The index of this cell in a bitfield (lower index = lower significance).
-    pub const fn field_offset(self) -> u8 {
+    // Values and properties.
+
+    /// Offset of this cell's bit in a [`SmallField`].
+    pub const fn offset(self) -> u8 {
         self.0
     }
 
-    pub(crate) const fn field_mask(self) -> u16 {
-        1 << self.field_offset()
+    /// Mask for this cell in a [`SmallField`].
+    pub const fn mask(self) -> u16 {
+        1 << self.0
     }
 
-    pub const fn row(self) -> LineIndex {
-        LineIndex(self.0 / 3)
+    /// Index of the cell's row.
+    pub const fn row(self) -> SmallIndex {
+        SmallIndex(self.0 / 3)
     }
 
-    pub const fn col(self) -> LineIndex {
-        LineIndex(self.0 % 3)
+    /// Index of the cell's column.
+    pub const fn col(self) -> SmallIndex {
+        SmallIndex(self.0 % 3)
     }
 
-    /// Whether the cell is on the outside of the board (includes corners).
+    /// Returns [`true`] if the cell is on the outside of a small board.
+    ///
+    /// This includes edges and corners (all cells except the center).
     pub const fn is_outer(self) -> bool {
-        self.0 != CellIndex::CENTER.0
+        self.0 != SmallCell::CENTER.0
     }
 
-    /// Whether the cell is in the center of one of the board's edges (excludes corners).
+    /// Returns [`true`] if the cell is on the edge of a small board
+    /// (excludes corners).
     pub const fn is_edge(self) -> bool {
         const EDGE_MASK: u16 = 0b010_101_010;
-        self.field_mask() & EDGE_MASK != 0
+        self.mask() & EDGE_MASK != 0
     }
 
+    /// Returns [`true`] if the cell is on the corner of a small board.
     pub const fn is_corner(self) -> bool {
         const CORNER_MASK: u16 = 0b101_000_101;
-        self.field_mask() & CORNER_MASK != 0
+        self.mask() & CORNER_MASK != 0
+    }
+
+    /// Returns [`true`] if the cell is [`SmallCell::CENTER`].
+    pub const fn is_center(self) -> bool {
+        self.0 == Self::CENTER.0
+    }
+
+    // Converters.
+
+    /// Returns a [`SmallField`] with only the bit for this cell set.
+    pub const fn to_field(self) -> SmallField {
+        SmallField(self.mask())
     }
 }
 
-impl Debug for CellIndex {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for SmallCell {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "r:{} c:{}", self.row().0, self.col().0)
     }
 }
 
-impl Display for CellIndex {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for SmallCell {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "row {} col {}", self.row().0 + 1, self.col().0 + 1)
     }
 }
 
-/// 9-bit representation of player-agnostic board state
-/// (1=filled, 0=unfilled).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct CellField(u16);
+/// Set of cells on a small (3x3) board.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SmallField(u16);
 
-impl CellField {
-    const COUNT: usize = 1 << 9;
+impl SmallField {
+    // Constants, constructors, and transformers.
 
-    pub(crate) const FILLED_BITS: u16 = 0b111_111_111;
-    pub const EMPTY: Self = CellField(0);
-    pub const FILLED: Self = CellField(CellField::FILLED_BITS);
+    /// Number of distinct fields.
+    pub const COUNT: usize = 1 << 9;
 
+    /// Empty field; a set with no cells.
+    pub const EMPTY: Self = Self(0);
+
+    const FILLED_BITS: u16 = 0b111_111_111;
+    /// Filled field; a set with all cells on a small board.
+    pub const FILLED: Self = Self(Self::FILLED_BITS);
+
+    /// Masks for field completions, or board placements
+    /// that would give a player a win.
     pub const COMPLETIONS: [Self; 8] = [
-        CellField(0b000_000_111), // rows
-        CellField(0b000_111_000),
-        CellField(0b111_000_000),
-        CellField(0b001_001_001), // cols
-        CellField(0b010_010_010),
-        CellField(0b100_100_100),
-        CellField(0b100_010_001), // diagonals
-        CellField(0b001_010_100),
+        Self(0b000_000_111), // rows
+        Self(0b000_111_000),
+        Self(0b111_000_000),
+        Self(0b001_001_001), // cols
+        Self(0b010_010_010),
+        Self(0b100_100_100),
+        Self(0b100_010_001), // diagonals
+        Self(0b001_010_100),
     ];
 
-    const COMPLETE_TABLE: [bool; CellField::COUNT] = {
-        let mut table = [false; CellField::COUNT];
-        let mut bits = 0;
-        // For all bit combinations:
-        while bits <= CellField::FILLED_BITS {
-            let field = CellField(bits);
-            // Cache whether field represents a line completion.
-            table[bits as usize] = field.compute_is_complete();
-            bits += 1;
-        }
-        table
-    };
-
-    /// For each field, the cells outside the field which
-    /// would complete a line if added to it.
-    const WINNING_CELLS_TABLE: [u16; CellField::COUNT] = {
-        let mut table = [0; CellField::COUNT];
-        let mut bits = 0;
-        // For all bit combinations:
-        while bits <= CellField::FILLED_BITS {
-            let mut cells = 0;
-            let mut offset = 0;
-            // For each cell:
-            while offset < 9 {
-                let mask = 1 << offset;
-                // If cell is empty and would create a winning field,
-                // cache as such.
-                if bits & mask == 0 && CellField(bits | mask).is_complete() {
-                    cells |= mask;
-                }
-                offset += 1;
-            }
-            table[bits as usize] = cells;
-            bits += 1;
-        }
-        table
-    };
-
-    pub const fn from_set_cell(cell_index: CellIndex) -> Self {
-        Self(cell_index.field_mask())
-    }
-
     pub const fn from_bits(bits: u16) -> Self {
-        CellField(bits & CellField::FILLED_BITS)
+        SmallField(bits & SmallField::FILLED_BITS)
     }
 
     /// Matrix of true/false values representing filled/unfilled state.
@@ -252,7 +257,7 @@ impl CellField {
             bits |= bit << offset;
             offset += 1;
         }
-        CellField(bits)
+        SmallField(bits)
     }
 
     /// Construct a field by checking a matrix of cell states
@@ -274,39 +279,87 @@ impl CellField {
             }
             offset += 1;
         }
-        CellField(bits)
+        SmallField(bits)
     }
 
     pub const fn inverse(self) -> Self {
-        CellField::from_bits(!self.0)
+        SmallField::from_bits(!self.0)
     }
 
-    const fn compute_is_complete(self) -> bool {
-        let mut i = 0;
-        while i < CellField::COMPLETIONS.len() {
-            let line_bits = CellField::COMPLETIONS[i].0;
-            if self.0 & line_bits == line_bits {
-                return true;
+    // Lookup tables.
+
+    // Private table, indexed by field,
+    // returns whether a completion is present.
+    const COMPLETE_TABLE: [bool; SmallField::COUNT] = {
+        // Helper function for manually checking field
+        // bits against completion masks.
+        const fn is_complete(field_bits: u16) -> bool {
+            let mut i = 0;
+            // Iterate all masks and check for a completion.
+            while i < SmallField::COMPLETIONS.len() {
+                let mask = SmallField::COMPLETIONS[i].0;
+                if field_bits & mask == mask {
+                    return true;
+                }
+                i += 1;
             }
-            i += 1;
+            false
         }
-        false
+
+        let mut table = [false; SmallField::COUNT];
+        let mut bits = 0;
+        // For all bit combinations:
+        while bits <= SmallField::FILLED_BITS {
+            // Cache whether field represents a line completion.
+            table[bits as usize] = is_complete(bits);
+            bits += 1;
+        }
+        table
+    };
+
+    pub const fn is_complete(self) -> bool {
+        Self::COMPLETE_TABLE[self.0 as usize]
     }
 
-    pub const fn is_set(self, cell_index: CellIndex) -> bool {
-        self.0 & cell_index.field_mask() != 0
+    /// For each field, the cells outside the field which
+    /// would complete a line if added to it.
+    const WINNING_CELLS_TABLE: [u16; SmallField::COUNT] = {
+        let mut table = [0; SmallField::COUNT];
+        let mut bits = 0;
+        // For all bit combinations:
+        while bits <= SmallField::FILLED_BITS {
+            let mut cells = 0;
+            let mut offset = 0;
+            // For each cell:
+            while offset < 9 {
+                let mask = 1 << offset;
+                // If cell is empty and would create a winning field,
+                // cache as such.
+                if bits & mask == 0 && SmallField(bits | mask).is_complete() {
+                    cells |= mask;
+                }
+                offset += 1;
+            }
+            table[bits as usize] = cells;
+            bits += 1;
+        }
+        table
+    };
+
+    pub const fn is_set(self, cell_index: SmallCell) -> bool {
+        self.0 & cell_index.mask() != 0
     }
 
-    pub const fn set(&mut self, cell_index: CellIndex, filled: bool) {
+    pub const fn set(&mut self, cell_index: SmallCell, filled: bool) {
         if filled {
-            self.0 |= cell_index.field_mask();
+            self.0 |= cell_index.mask();
         } else {
-            self.0 &= !cell_index.field_mask();
+            self.0 &= !cell_index.mask();
         }
     }
 
-    pub const fn toggle(&mut self, cell_index: CellIndex) {
-        self.0 ^= cell_index.field_mask();
+    pub const fn toggle(&mut self, cell_index: SmallCell) {
+        self.0 ^= cell_index.mask();
     }
 
     pub const fn to_bool_matrix(self) -> [[bool; 3]; 3] {
@@ -331,16 +384,11 @@ impl CellField {
         self.0
     }
 
-    /// Whether one or more win states (row, column, or diagonal) are present on the field.
-    pub const fn is_complete(self) -> bool {
-        CellField::COMPLETE_TABLE[self.0 as usize]
-    }
-
     /// The cells outside this field which would complete a line
     /// if added to it. Does not account for cells that are
     /// unavailable for other reasons (e.g. occupied by the opponent).
-    pub const fn winning_cells(self) -> CellField {
-        CellField(CellField::WINNING_CELLS_TABLE[self.0 as usize])
+    pub const fn winning_cells(self) -> SmallField {
+        SmallField(SmallField::WINNING_CELLS_TABLE[self.0 as usize])
     }
 
     /// The number of cells set in the field.
@@ -353,11 +401,11 @@ impl CellField {
     }
 
     pub const fn is_filled(self) -> bool {
-        self.0 == CellField::FILLED_BITS
+        self.0 == SmallField::FILLED_BITS
     }
 
     #[cfg(feature = "rand")]
-    pub fn random(self) -> Option<CellIndex> {
+    pub fn random(self) -> Option<SmallCell> {
         if self.0 == 0 {
             return None;
         }
@@ -366,40 +414,40 @@ impl CellField {
     }
 }
 
-impl BitAnd for CellField {
-    type Output = CellField;
+impl BitAnd for SmallField {
+    type Output = SmallField;
 
     fn bitand(self, rhs: Self) -> Self::Output {
-        CellField(self.0 & rhs.0)
+        SmallField(self.0 & rhs.0)
     }
 }
 
-impl BitOr for CellField {
-    type Output = CellField;
+impl BitOr for SmallField {
+    type Output = SmallField;
 
     fn bitor(self, rhs: Self) -> Self::Output {
-        CellField(self.0 | rhs.0)
+        SmallField(self.0 | rhs.0)
     }
 }
 
-impl BitXor for CellField {
-    type Output = CellField;
+impl BitXor for SmallField {
+    type Output = SmallField;
 
     fn bitxor(self, rhs: Self) -> Self::Output {
-        CellField(self.0 ^ rhs.0)
+        SmallField(self.0 ^ rhs.0)
     }
 }
 
-impl Not for CellField {
-    type Output = CellField;
+impl Not for SmallField {
+    type Output = SmallField;
 
     fn not(self) -> Self::Output {
         self.inverse()
     }
 }
 
-impl IntoIterator for CellField {
-    type Item = CellIndex;
+impl IntoIterator for SmallField {
+    type Item = SmallCell;
     type IntoIter = CellFieldIter;
 
     fn into_iter(self) -> CellFieldIter {
@@ -407,8 +455,8 @@ impl IntoIterator for CellField {
     }
 }
 
-impl Debug for CellField {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Debug for SmallField {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let top_line = self.0 >> 6;
         let mid_line = (self.0 >> 3) & 0b111;
         let bot_line = self.0 & 0b111;
@@ -416,8 +464,8 @@ impl Debug for CellField {
     }
 }
 
-impl Display for CellField {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for SmallField {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let rev = self.0.reverse_bits();
         let top_line = rev >> 13;
         let mid_line = (rev >> 10) & 0b111;
@@ -431,7 +479,7 @@ impl Display for CellField {
 pub struct CellFieldIter(u16);
 
 impl Iterator for CellFieldIter {
-    type Item = CellIndex;
+    type Item = SmallCell;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.0 == 0 {
@@ -440,7 +488,7 @@ impl Iterator for CellFieldIter {
         let offset = self.0.trailing_zeros();
         // Clear the lowest set bit.
         self.0 &= self.0 - 1;
-        Some(CellIndex(offset as u8))
+        Some(SmallCell(offset as u8))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -454,10 +502,10 @@ impl ExactSizeIterator for CellFieldIter {}
 /// Error returned when the same bit is set
 /// in the X and O field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct PlayerOverlapError(pub CellIndex);
+pub struct PlayerOverlapError(pub SmallCell);
 
 impl Display for PlayerOverlapError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(f, "both x and o bits set for cell {:?}", self.0)
     }
 }
@@ -483,7 +531,7 @@ impl SubBoard {
 
     pub const EMPTY: Self = SubBoard(0);
 
-    pub(crate) const fn from_xo_fields_unchecked(x_field: CellField, o_field: CellField) -> Self {
+    pub(crate) const fn from_xo_fields_unchecked(x_field: SmallField, o_field: SmallField) -> Self {
         let x_bits = (x_field.bits() as u32) << SubBoard::X_FIELD_OFFSET;
         let o_bits = (o_field.bits() as u32) << SubBoard::O_FIELD_OFFSET;
         SubBoard(x_bits | o_bits)
@@ -491,8 +539,8 @@ impl SubBoard {
 
     pub(crate) const fn from_player_fields_unchecked(
         player_1: Player,
-        field_1: CellField,
-        field_2: CellField,
+        field_1: SmallField,
+        field_2: SmallField,
     ) -> Self {
         match player_1 {
             Player::X => SubBoard::from_xo_fields_unchecked(field_1, field_2),
@@ -508,13 +556,13 @@ impl SubBoard {
     /// (only one player can occupy each space). On error,
     /// the overlapping cells are returned in a field.
     pub const fn try_from_xo_fields(
-        x_field: CellField,
-        o_field: CellField,
+        x_field: SmallField,
+        o_field: SmallField,
     ) -> Result<Self, PlayerOverlapError> {
         let overlap = x_field.bits() & o_field.bits();
         if overlap != 0 {
             return Err(PlayerOverlapError(
-                CellIndex(overlap.trailing_zeros() as u8),
+                SmallCell(overlap.trailing_zeros() as u8),
             ));
         }
 
@@ -533,8 +581,8 @@ impl SubBoard {
     /// the overlapping cells are returned in a field.
     pub const fn try_from_player_fields(
         player_1: Player,
-        field_1: CellField,
-        field_2: CellField,
+        field_1: SmallField,
+        field_2: SmallField,
     ) -> Result<Self, PlayerOverlapError> {
         match player_1 {
             Player::X => SubBoard::try_from_xo_fields(field_1, field_2),
@@ -543,14 +591,14 @@ impl SubBoard {
     }
 
     pub const fn try_from_bits(bits: u32) -> Result<Self, PlayerOverlapError> {
-        let x_field = CellField::from_bits((bits >> SubBoard::X_FIELD_OFFSET) as u16);
-        let o_field = CellField::from_bits((bits >> SubBoard::O_FIELD_OFFSET) as u16);
+        let x_field = SmallField::from_bits((bits >> SubBoard::X_FIELD_OFFSET) as u16);
+        let o_field = SmallField::from_bits((bits >> SubBoard::O_FIELD_OFFSET) as u16);
         SubBoard::try_from_xo_fields(x_field, o_field)
     }
 
     pub const fn from_player_matrix(players: [[Option<Player>; 3]; 3]) -> Self {
-        let x_field = CellField::from_player_matrix(players, Player::X);
-        let o_field = CellField::from_player_matrix(players, Player::O);
+        let x_field = SmallField::from_player_matrix(players, Player::X);
+        let o_field = SmallField::from_player_matrix(players, Player::O);
         SubBoard::from_xo_fields_unchecked(x_field, o_field)
     }
 
@@ -562,7 +610,7 @@ impl SubBoard {
         let mut matrix = [[None; 3]; 3];
         let mut i = 0;
         while i < 9 {
-            let space = CellIndex::ALL[i];
+            let space = SmallCell::ALL[i];
             matrix[space.row().value() as usize][space.col().value() as usize] =
                 self.cell_player(space);
             i += 1;
@@ -570,42 +618,42 @@ impl SubBoard {
         matrix
     }
 
-    pub const fn x_field(self) -> CellField {
-        CellField::from_bits(self.0 as u16)
+    pub const fn x_field(self) -> SmallField {
+        SmallField::from_bits(self.0 as u16)
     }
 
-    pub const fn o_field(self) -> CellField {
-        CellField((self.0 >> SubBoard::O_FIELD_OFFSET) as u16)
+    pub const fn o_field(self) -> SmallField {
+        SmallField((self.0 >> SubBoard::O_FIELD_OFFSET) as u16)
     }
 
-    pub const fn player_field(self, player: Player) -> CellField {
+    pub const fn player_field(self, player: Player) -> SmallField {
         let bits = self.0 >> SubBoard::player_field_offset(player);
-        CellField::from_bits(bits as u16)
+        SmallField::from_bits(bits as u16)
     }
 
-    pub const fn filled_cells(self) -> CellField {
+    pub const fn filled_cells(self) -> SmallField {
         let bits = self.x_field().bits() | self.o_field().bits();
-        CellField(bits)
+        SmallField(bits)
     }
 
-    pub const fn unfilled_cells(self) -> CellField {
+    pub const fn unfilled_cells(self) -> SmallField {
         let bits = !(self.x_field().bits() | self.o_field().bits());
-        CellField::from_bits(bits)
+        SmallField::from_bits(bits)
     }
 
-    pub const fn is_cell_occupied(self, cell_index: CellIndex) -> bool {
+    pub const fn is_cell_occupied(self, cell_index: SmallCell) -> bool {
         self.filled_cells().is_set(cell_index)
     }
 
-    pub const fn is_cell_empty(self, cell_index: CellIndex) -> bool {
+    pub const fn is_cell_empty(self, cell_index: SmallCell) -> bool {
         !self.is_cell_occupied(cell_index)
     }
 
-    pub const fn is_cell_occupied_by(self, cell_index: CellIndex, player: Player) -> bool {
+    pub const fn is_cell_occupied_by(self, cell_index: SmallCell, player: Player) -> bool {
         self.player_field(player).is_set(cell_index)
     }
 
-    pub const fn cell_player(self, cell_index: CellIndex) -> Option<Player> {
+    pub const fn cell_player(self, cell_index: SmallCell) -> Option<Player> {
         if self.is_cell_occupied_by(cell_index, Player::X) {
             Some(Player::X)
         } else if self.is_cell_occupied_by(cell_index, Player::O) {
@@ -618,7 +666,7 @@ impl SubBoard {
     /// Replace the bit field for the X or O player. Set bits in the
     /// provided field 0 out bits in the other player's field, since only
     /// one player can occupy each space.
-    pub const fn set_player_field(&mut self, player: Player, field: CellField) {
+    pub const fn set_player_field(&mut self, player: Player, field: SmallField) {
         // Zero bits in other player's field.
         let mut other_player_field = self.player_field(player.other());
         other_player_field.0 &= !field.bits();
@@ -627,16 +675,16 @@ impl SubBoard {
     }
 
     /// Mark a space as occupied by a certain player.
-    pub const fn set_cell_played(&mut self, cell_index: CellIndex, player: Player) {
-        let mask = cell_index.field_mask() as u32;
+    pub const fn set_cell_played(&mut self, cell_index: SmallCell, player: Player) {
+        let mask = cell_index.mask() as u32;
         let player_field_offset = SubBoard::player_field_offset(player);
         let other_player_field_offset = SubBoard::player_field_offset(player.other());
         self.0 |= mask << player_field_offset;
         self.0 &= !(mask << other_player_field_offset);
     }
 
-    pub const fn set_cell_empty(&mut self, cell_index: CellIndex) {
-        let mask = cell_index.field_mask() as u32;
+    pub const fn set_cell_empty(&mut self, cell_index: SmallCell) {
+        let mask = cell_index.mask() as u32;
         self.0 &= !(mask | (mask << SubBoard::O_FIELD_OFFSET));
     }
 
@@ -664,10 +712,10 @@ impl SubBoard {
 
     /// Return a field of spaces which are either occupied by
     /// the given player or unoccupied.
-    pub const fn player_potential(self, player: Player) -> CellField {
+    pub const fn player_potential(self, player: Player) -> SmallField {
         let field_bits =
             self.player_field(player).bits() | !self.player_field(player.other()).bits();
-        CellField::from_bits(field_bits)
+        SmallField::from_bits(field_bits)
     }
 
     pub const fn player_can_win(self, player: Player) -> bool {
@@ -685,9 +733,9 @@ impl SubBoard {
     ///
     /// Note: if the game is already won, all spaces will be treated
     /// as a winning space.
-    pub const fn player_winning_spaces(self, player: Player) -> CellField {
+    pub const fn player_winning_spaces(self, player: Player) -> SmallField {
         let winning_cells = self.player_field(player).winning_cells();
-        CellField(winning_cells.bits() & !self.filled_cells().bits())
+        SmallField(winning_cells.bits() & !self.filled_cells().bits())
     }
 }
 
@@ -698,7 +746,7 @@ impl Default for SubBoard {
 }
 
 impl Debug for SubBoard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut players = [None; 9];
         for x_cell in self.x_field() {
             players[x_cell.0 as usize] = Some(Player::X);
@@ -721,7 +769,7 @@ impl Debug for SubBoard {
 }
 
 impl Display for SubBoard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let mut players = [None; 9];
         for x_cell in self.x_field() {
             players[x_cell.0 as usize] = Some(Player::X);
@@ -767,9 +815,9 @@ impl ResultsBoard {
     pub const EMPTY: Self = ResultsBoard(0);
 
     pub(crate) const fn from_xo_fields_unchecked(
-        x_field: CellField,
-        o_field: CellField,
-        filled_field: Option<CellField>,
+        x_field: SmallField,
+        o_field: SmallField,
+        filled_field: Option<SmallField>,
     ) -> Self {
         let filled_field_bits = if let Some(field) = filled_field {
             field.bits()
@@ -785,9 +833,9 @@ impl ResultsBoard {
 
     pub(crate) const fn from_player_fields_unchecked(
         player_1: Player,
-        field_1: CellField,
-        field_2: CellField,
-        filled_field: Option<CellField>,
+        field_1: SmallField,
+        field_2: SmallField,
+        filled_field: Option<SmallField>,
     ) -> Self {
         match player_1 {
             Player::X => ResultsBoard::from_xo_fields_unchecked(field_1, field_2, filled_field),
@@ -808,14 +856,14 @@ impl ResultsBoard {
     /// (only one player can occupy each space). On error,
     /// the overlapping cells are returned in a field.
     pub const fn try_from_xo_fields(
-        x_field: CellField,
-        o_field: CellField,
-        filled_field: Option<CellField>,
+        x_field: SmallField,
+        o_field: SmallField,
+        filled_field: Option<SmallField>,
     ) -> Result<Self, PlayerOverlapError> {
         let overlap = x_field.bits() & o_field.bits();
         if overlap != 0 {
             return Err(PlayerOverlapError(
-                CellIndex(overlap.trailing_zeros() as u8),
+                SmallCell(overlap.trailing_zeros() as u8),
             ));
         }
 
@@ -840,9 +888,9 @@ impl ResultsBoard {
     /// the overlapping cells are returned in a field.
     pub const fn try_from_player_fields(
         player_1: Player,
-        field_1: CellField,
-        field_2: CellField,
-        filled_field: Option<CellField>,
+        field_1: SmallField,
+        field_2: SmallField,
+        filled_field: Option<SmallField>,
     ) -> Result<Self, PlayerOverlapError> {
         match player_1 {
             Player::X => ResultsBoard::try_from_xo_fields(field_1, field_2, filled_field),
@@ -851,9 +899,10 @@ impl ResultsBoard {
     }
 
     pub const fn try_from_bits(bits: u32) -> Result<Self, PlayerOverlapError> {
-        let x_field = CellField::from_bits(bits as u16);
-        let o_field = CellField::from_bits((bits >> ResultsBoard::O_FIELD_OFFSET) as u16);
-        let filled_field = CellField::from_bits((bits >> ResultsBoard::FILLED_FIELD_OFFSET) as u16);
+        let x_field = SmallField::from_bits(bits as u16);
+        let o_field = SmallField::from_bits((bits >> ResultsBoard::O_FIELD_OFFSET) as u16);
+        let filled_field =
+            SmallField::from_bits((bits >> ResultsBoard::FILLED_FIELD_OFFSET) as u16);
         ResultsBoard::try_from_xo_fields(x_field, o_field, Some(filled_field))
     }
 
@@ -861,54 +910,54 @@ impl ResultsBoard {
         self.0
     }
 
-    pub const fn x_field(self) -> CellField {
-        CellField(self.0 as u16)
+    pub const fn x_field(self) -> SmallField {
+        SmallField(self.0 as u16)
     }
 
-    pub const fn o_field(self) -> CellField {
-        CellField((self.0 >> ResultsBoard::O_FIELD_OFFSET) as u16)
+    pub const fn o_field(self) -> SmallField {
+        SmallField((self.0 >> ResultsBoard::O_FIELD_OFFSET) as u16)
     }
 
-    pub const fn player_field(self, player: Player) -> CellField {
+    pub const fn player_field(self, player: Player) -> SmallField {
         let bits = self.0 >> ResultsBoard::player_field_offset(player);
-        CellField::from_bits(bits as u16)
+        SmallField::from_bits(bits as u16)
     }
 
-    pub const fn filled_field(self) -> CellField {
+    pub const fn filled_field(self) -> SmallField {
         let bits = self.0 >> ResultsBoard::FILLED_FIELD_OFFSET;
-        CellField::from_bits(bits as u16)
+        SmallField::from_bits(bits as u16)
     }
 
-    pub const fn blocked_cells(self) -> CellField {
+    pub const fn blocked_cells(self) -> SmallField {
         let mut blocked = self.filled_field();
         blocked.0 &= !(self.x_field().0);
         blocked.0 &= !(self.o_field().0);
         blocked
     }
 
-    pub const fn is_cell_filled(self, space: CellIndex) -> bool {
+    pub const fn is_cell_filled(self, space: SmallCell) -> bool {
         self.filled_field().is_set(space)
     }
 
-    pub const fn is_cell_empty(self, space: CellIndex) -> bool {
+    pub const fn is_cell_empty(self, space: SmallCell) -> bool {
         !self.is_cell_filled(space)
     }
 
-    pub const fn is_cell_occupied_by(self, space: CellIndex, player: Player) -> bool {
+    pub const fn is_cell_occupied_by(self, space: SmallCell, player: Player) -> bool {
         self.player_field(player).is_set(space)
     }
 
     /// Whether the space is occupied by either X or O.
-    pub const fn is_cell_occupied(self, space: CellIndex) -> bool {
+    pub const fn is_cell_occupied(self, space: SmallCell) -> bool {
         self.is_cell_occupied_by(space, Player::X) || self.is_cell_occupied_by(space, Player::O)
     }
 
     /// Whether the space is filled without being occupied by a player.
-    pub const fn is_cell_blocked(self, space: CellIndex) -> bool {
+    pub const fn is_cell_blocked(self, space: SmallCell) -> bool {
         self.is_cell_filled(space) && !self.is_cell_occupied(space)
     }
 
-    pub const fn cell_player(self, space: CellIndex) -> Option<Player> {
+    pub const fn cell_player(self, space: SmallCell) -> Option<Player> {
         if self.is_cell_occupied_by(space, Player::X) {
             Some(Player::X)
         } else if self.is_cell_occupied_by(space, Player::O) {
@@ -921,11 +970,11 @@ impl ResultsBoard {
     /// Replace the bit field for the X or O player. Set bits in the
     /// provided field 0 out bits in the other player's field, since only
     /// one player can occupy each space.
-    pub const fn set_player_field(&mut self, player: Player, field: CellField) {
+    pub const fn set_player_field(&mut self, player: Player, field: SmallField) {
         // Unfill current player's bits.
         let old_player_field = self.player_field(player);
         let filled_field_bits = self.filled_field().bits() & !old_player_field.bits();
-        let filled_field = CellField::from_bits(filled_field_bits);
+        let filled_field = SmallField::from_bits(filled_field_bits);
 
         // Zero bits in other player's field.
         let mut other_player_field = self.player_field(player.other());
@@ -944,7 +993,7 @@ impl ResultsBoard {
     /// or cat games for the large board.
     ///
     /// The passed field is automatically ORed with the X and O fields.
-    pub const fn set_filled_field(&mut self, field: CellField) {
+    pub const fn set_filled_field(&mut self, field: SmallField) {
         *self = ResultsBoard::from_player_fields_unchecked(
             Player::X,
             self.player_field(Player::X),
@@ -955,8 +1004,8 @@ impl ResultsBoard {
 
     /// Mark a space as occupied by a certain player. Automatically marks the
     /// space as filled.
-    pub const fn set_cell_played(&mut self, space: CellIndex, player: Player) {
-        let space_mask = space.field_mask() as u32;
+    pub const fn set_cell_played(&mut self, space: SmallCell, player: Player) {
+        let space_mask = space.mask() as u32;
         let player_field_offset = ResultsBoard::player_field_offset(player);
         let other_player_field_offset = ResultsBoard::player_field_offset(player.other());
         self.0 |=
@@ -965,21 +1014,21 @@ impl ResultsBoard {
     }
 
     /// Mark a space as blocked if unfilled. No-op if space is already filled.
-    pub const fn set_cell_filled(&mut self, space: CellIndex) {
-        let space_mask = space.field_mask() as u32;
+    pub const fn set_cell_filled(&mut self, space: SmallCell) {
+        let space_mask = space.mask() as u32;
         self.0 |= space_mask << ResultsBoard::FILLED_FIELD_OFFSET;
     }
 
     /// Mark a space as blocked and remove existing player pieces.
-    pub const fn set_cell_blocked(&mut self, space: CellIndex) {
-        let space_mask = space.field_mask() as u32;
+    pub const fn set_cell_blocked(&mut self, space: SmallCell) {
+        let space_mask = space.mask() as u32;
         self.0 &= !(space_mask << ResultsBoard::X_FIELD_OFFSET
             | space_mask << ResultsBoard::O_FIELD_OFFSET);
         self.0 |= space_mask << ResultsBoard::FILLED_FIELD_OFFSET;
     }
 
-    pub const fn set_cell_empty(&mut self, space: CellIndex) {
-        let space_mask = space.field_mask() as u32;
+    pub const fn set_cell_empty(&mut self, space: SmallCell) {
+        let space_mask = space.mask() as u32;
         self.0 &= !(space_mask << ResultsBoard::X_FIELD_OFFSET
             | space_mask << ResultsBoard::O_FIELD_OFFSET
             | space_mask << ResultsBoard::FILLED_FIELD_OFFSET);
@@ -1009,9 +1058,9 @@ impl ResultsBoard {
 
     /// Return a field of spaces which are either occupied by
     /// the given player or unoccupied.
-    pub const fn player_potential(self, player: Player) -> CellField {
+    pub const fn player_potential(self, player: Player) -> SmallField {
         let field_bits = self.player_field(player).bits() | !self.filled_field().bits();
-        CellField::from_bits(field_bits)
+        SmallField::from_bits(field_bits)
     }
 
     pub const fn player_can_win(self, player: Player) -> bool {
@@ -1029,9 +1078,9 @@ impl ResultsBoard {
     ///
     /// Note: if the game is already won, all spaces will be treated
     /// as a winning space.
-    pub const fn player_winning_spaces(self, player: Player) -> CellField {
+    pub const fn player_winning_spaces(self, player: Player) -> SmallField {
         let winning_cells = self.player_field(player).winning_cells();
-        CellField(winning_cells.bits() & !self.filled_field().bits())
+        SmallField(winning_cells.bits() & !self.filled_field().bits())
     }
 }
 
@@ -1042,7 +1091,7 @@ impl Default for ResultsBoard {
 }
 
 impl Debug for ResultsBoard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         #[derive(Clone, Copy)]
         enum Result {
             None,
@@ -1076,7 +1125,7 @@ impl Debug for ResultsBoard {
 }
 
 impl Display for ResultsBoard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         #[derive(Clone, Copy)]
         enum Result {
             None,
@@ -1126,16 +1175,16 @@ impl GameLineIndex {
         GameLineIndex(8),
     ];
 
-    pub const fn from_board_cell_indices(board_index: LineIndex, cell_index: LineIndex) -> Self {
+    pub const fn from_board_cell_indices(board_index: SmallIndex, cell_index: SmallIndex) -> Self {
         GameLineIndex(board_index.0 * 3 + cell_index.0)
     }
 
-    pub const fn board_index(self) -> LineIndex {
-        LineIndex(self.0 / 3)
+    pub const fn board_index(self) -> SmallIndex {
+        SmallIndex(self.0 / 3)
     }
 
-    pub const fn cell_index(self) -> LineIndex {
-        LineIndex(self.0 % 3)
+    pub const fn cell_index(self) -> SmallIndex {
+        SmallIndex(self.0 % 3)
     }
 
     pub const fn try_from_value(value: u8) -> Option<Self> {
@@ -1155,21 +1204,21 @@ impl GameLineIndex {
 pub struct GameCellIndex(u8);
 
 impl GameCellIndex {
-    pub const fn from_sub_indices(sub_board_index: CellIndex, sub_cell_index: CellIndex) -> Self {
+    pub const fn from_sub_indices(sub_board_index: SmallCell, sub_cell_index: SmallCell) -> Self {
         GameCellIndex(sub_board_index.0 * 9 + sub_cell_index.0)
     }
 
-    pub const fn sub_board_index(self) -> CellIndex {
-        CellIndex(self.0 / 9)
+    pub const fn sub_board_index(self) -> SmallCell {
+        SmallCell(self.0 / 9)
     }
 
-    pub const fn sub_cell_index(self) -> CellIndex {
-        CellIndex(self.0 % 9)
+    pub const fn sub_cell_index(self) -> SmallCell {
+        SmallCell(self.0 % 9)
     }
 
     pub const fn from_row_col(row: GameLineIndex, col: GameLineIndex) -> Self {
-        let sub_board_index = CellIndex::from_row_col(row.board_index(), col.board_index());
-        let sub_cell_index = CellIndex::from_row_col(row.cell_index(), col.cell_index());
+        let sub_board_index = SmallCell::from_row_col(row.board_index(), col.board_index());
+        let sub_cell_index = SmallCell::from_row_col(row.cell_index(), col.cell_index());
         GameCellIndex::from_sub_indices(sub_board_index, sub_cell_index)
     }
 
@@ -1191,7 +1240,7 @@ impl GameCellIndex {
 }
 
 impl Debug for GameCellIndex {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0;
         let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0;
         write!(f, "r:{row} c:{col}")
@@ -1199,7 +1248,7 @@ impl Debug for GameCellIndex {
 }
 
 impl Display for GameCellIndex {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0 + 1;
         let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0 + 1;
         write!(f, "row {row} col {col}")
@@ -1217,17 +1266,17 @@ impl GameCellField {
 
     // Maps cell fields to game cell fields, with the set cells in the cell field
     // representing filled sub-boards on the game field.
-    const EXPANSION_TABLE: [GameCellField; CellField::COUNT] = {
-        let mut table = [GameCellField::EMPTY; CellField::COUNT];
+    const EXPANSION_TABLE: [GameCellField; SmallField::COUNT] = {
+        let mut table = [GameCellField::EMPTY; SmallField::COUNT];
         let mut bits = 0;
         // For all bit combinations:
-        while bits <= CellField::FILLED_BITS {
+        while bits <= SmallField::FILLED_BITS {
             let mut unexpanded_bits = bits;
             let mut expanded_bits = 0;
-            while unexpanded_bits & CellField::FILLED_BITS != 0 {
+            while unexpanded_bits & SmallField::FILLED_BITS != 0 {
                 expanded_bits <<= 9;
                 if unexpanded_bits & 0b100_000_000 != 0 {
-                    expanded_bits |= CellField::FILLED_BITS as u128;
+                    expanded_bits |= SmallField::FILLED_BITS as u128;
                 }
                 unexpanded_bits <<= 1;
             }
@@ -1239,11 +1288,11 @@ impl GameCellField {
 
     // Maps cell fields to game cell fields, with the set cells in the cell field
     // representing set sub-cells in each sub-board on the game field.
-    const REPLICATION_TABLE: [GameCellField; CellField::COUNT] = {
-        let mut table = [GameCellField::EMPTY; CellField::COUNT];
+    const REPLICATION_TABLE: [GameCellField; SmallField::COUNT] = {
+        let mut table = [GameCellField::EMPTY; SmallField::COUNT];
         let mut bits = 0;
         // For all bit combinations:
-        while bits <= CellField::FILLED_BITS as u128 {
+        while bits <= SmallField::FILLED_BITS as u128 {
             let expanded_bits = bits
                 | bits << 9
                 | bits << (9 * 2)
@@ -1264,24 +1313,24 @@ impl GameCellField {
         GameCellField(game_cell_index.field_mask())
     }
 
-    pub const fn from_sub_field(sub_board_index: CellIndex, sub_field: CellField) -> Self {
-        let bits = (sub_field.bits() as u128) << (sub_board_index.field_offset() * 9);
+    pub const fn from_sub_field(sub_board_index: SmallCell, sub_field: SmallField) -> Self {
+        let bits = (sub_field.bits() as u128) << (sub_board_index.0 * 9);
         GameCellField(bits)
     }
 
-    pub const fn from_filled_sub_field(sub_board_index: CellIndex) -> Self {
-        GameCellField::from_sub_field(sub_board_index, CellField::FILLED)
+    pub const fn from_filled_sub_field(sub_board_index: SmallCell) -> Self {
+        GameCellField::from_sub_field(sub_board_index, SmallField::FILLED)
     }
 
-    pub const fn from_filled_sub_fields(sub_board_field: CellField) -> Self {
+    pub const fn from_filled_sub_fields(sub_board_field: SmallField) -> Self {
         GameCellField::EXPANSION_TABLE[sub_board_field.0 as usize]
     }
 
-    pub const fn from_set_sub_cell(sub_cell_index: CellIndex) -> Self {
-        Self::from_set_sub_cells(CellField(sub_cell_index.field_mask()))
+    pub const fn from_set_sub_cell(sub_cell_index: SmallCell) -> Self {
+        Self::from_set_sub_cells(SmallField(sub_cell_index.mask()))
     }
 
-    pub const fn from_set_sub_cells(sub_cell_field: CellField) -> Self {
+    pub const fn from_set_sub_cells(sub_cell_field: SmallField) -> Self {
         Self::REPLICATION_TABLE[sub_cell_field.0 as usize]
     }
 
@@ -1289,21 +1338,21 @@ impl GameCellField {
         GameCellField(bits & GameCellField::FILLED_BITS)
     }
 
-    pub fn from_index_fn<F: Fn(CellIndex) -> CellField>(f: F) -> GameCellField {
+    pub fn from_index_fn<F: Fn(SmallCell) -> SmallField>(f: F) -> GameCellField {
         let mut bits = 0;
         for offset in 0..9 {
-            bits |= (f(CellIndex(offset)).0 as u128) << (offset * 9);
+            bits |= (f(SmallCell(offset)).0 as u128) << (offset * 9);
         }
         GameCellField(bits)
     }
 
-    pub fn from_field_fn<F: Fn(CellIndex, bool) -> CellField>(
-        cell_field: CellField,
+    pub fn from_field_fn<F: Fn(SmallCell, bool) -> SmallField>(
+        cell_field: SmallField,
         f: F,
     ) -> GameCellField {
         let mut bits = 0;
         for offset in 0..9 {
-            let index = CellIndex(offset);
+            let index = SmallCell(offset);
             let is_set = cell_field.is_set(index);
             bits |= (f(index, is_set).0 as u128) << (offset * 9);
         }
@@ -1335,7 +1384,7 @@ impl GameCellField {
         let mut bits = 0u128;
         let mut board = 0;
         while board < 9 {
-            let sub_field = CellField::from_bool_matrix(states[board / 3][board % 3]);
+            let sub_field = SmallField::from_bool_matrix(states[board / 3][board % 3]);
             bits |= (sub_field.bits() as u128) << (board * 9);
             board += 1;
         }
@@ -1372,7 +1421,7 @@ impl GameCellField {
         let mut bits = 0u128;
         let mut board = 0;
         while board < 9 {
-            let sub_field = CellField::from_player_matrix(players[board / 3][board % 3], check);
+            let sub_field = SmallField::from_player_matrix(players[board / 3][board % 3], check);
             bits |= (sub_field.bits() as u128) << (board * 9);
             board += 1;
         }
@@ -1409,22 +1458,22 @@ impl GameCellField {
         let mut matrices = [[[[false; 3]; 3]; 3]; 3];
         let mut board = 0;
         while board < 9 {
-            let sub_field = CellField::from_bits((self.0 >> (board * 9)) as u16);
+            let sub_field = SmallField::from_bits((self.0 >> (board * 9)) as u16);
             matrices[board / 3][board % 3] = sub_field.to_bool_matrix();
             board += 1;
         }
         matrices
     }
 
-    pub const fn sub_field(self, sub_board_index: CellIndex) -> CellField {
-        let offset = sub_board_index.field_offset() * 9;
+    pub const fn sub_field(self, sub_board_index: SmallCell) -> SmallField {
+        let offset = sub_board_index.0 * 9;
         let bits = self.0 >> offset;
-        CellField::from_bits(bits as u16)
+        SmallField::from_bits(bits as u16)
     }
 
-    pub const fn set_sub_field(&mut self, sub_board_index: CellIndex, sub_field: CellField) {
-        let offset = sub_board_index.field_offset() * 9;
-        let sub_field_mask = !((CellField::FILLED_BITS as u128) << offset);
+    pub const fn set_sub_field(&mut self, sub_board_index: SmallCell, sub_field: SmallField) {
+        let offset = sub_board_index.0 * 9;
+        let sub_field_mask = !((SmallField::FILLED_BITS as u128) << offset);
         let sub_field_bits = (sub_field.bits() as u128) << offset;
         self.0 &= sub_field_mask;
         self.0 |= sub_field_bits;
@@ -1511,9 +1560,9 @@ impl IntoIterator for GameCellField {
 }
 
 impl Debug for GameCellField {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for offset in 0..9 {
-            let sub_board_index = CellIndex(offset);
+            let sub_board_index = SmallCell(offset);
             let sub_field = self.sub_field(sub_board_index);
             write!(f, "{sub_field:?}")?;
             if offset != 8 {
@@ -1525,7 +1574,7 @@ impl Debug for GameCellField {
 }
 
 impl Display for GameCellField {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for row in GameLineIndex::ALL {
             for col in GameLineIndex::ALL {
                 let cell_index = GameCellIndex::from_row_col(row, col);
@@ -1607,13 +1656,13 @@ impl GameBoard {
         }
     }
 
-    pub const fn sub_board(&self, sub_board_index: CellIndex) -> SubBoard {
+    pub const fn sub_board(&self, sub_board_index: SmallCell) -> SubBoard {
         let x_field = self.x_field.sub_field(sub_board_index);
         let o_field = self.o_field.sub_field(sub_board_index);
         SubBoard::from_xo_fields_unchecked(x_field, o_field)
     }
 
-    const fn update_sub_board_result(&mut self, sub_board_index: CellIndex, sub_board: SubBoard) {
+    const fn update_sub_board_result(&mut self, sub_board_index: SmallCell, sub_board: SubBoard) {
         match sub_board.winner() {
             Some(player) => self.results.set_cell_played(sub_board_index, player),
             None if sub_board.is_filled() => self.results.set_cell_blocked(sub_board_index),
@@ -1621,7 +1670,7 @@ impl GameBoard {
         }
     }
 
-    pub const fn set_sub_board(&mut self, sub_board_index: CellIndex, sub_board: SubBoard) {
+    pub const fn set_sub_board(&mut self, sub_board_index: SmallCell, sub_board: SubBoard) {
         self.x_field
             .set_sub_field(sub_board_index, sub_board.x_field());
         self.o_field
@@ -1717,7 +1766,7 @@ impl GameBoard {
         while i < 9 {
             sub_boards_mask <<= 9;
             if sub_boards_bits & 1 == 1 {
-                sub_boards_mask |= CellField::FILLED_BITS as u128;
+                sub_boards_mask |= SmallField::FILLED_BITS as u128;
             }
             sub_boards_bits >>= 1;
             i += 1;
@@ -1734,9 +1783,9 @@ impl Default for GameBoard {
 }
 
 impl Debug for GameBoard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for offset in 0..9 {
-            let sub_board_index = CellIndex(offset);
+            let sub_board_index = SmallCell(offset);
             let sub_board = self.sub_board(sub_board_index);
             write!(f, "{sub_board:?}")?;
             if offset != 8 {
@@ -1748,7 +1797,7 @@ impl Debug for GameBoard {
 }
 
 impl Display for GameBoard {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for row in GameLineIndex::ALL {
             for col in GameLineIndex::ALL {
                 let cell_index = GameCellIndex::from_row_col(row, col);
@@ -1772,10 +1821,10 @@ impl Display for GameBoard {
 /// Error returned when a player is required to play in
 /// a filled sub-board.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SubBoardClosedError(pub CellIndex);
+pub struct SubBoardClosedError(pub SmallCell);
 
 impl Display for SubBoardClosedError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
             "sub-board {:?} is filled and cannot be played in",
@@ -1789,15 +1838,15 @@ impl Error for SubBoardClosedError {}
 #[derive(Clone, Copy, Debug)]
 pub enum PlayCellError {
     Occupied(GameCellIndex),
-    Filled(CellIndex),
+    Filled(SmallCell),
     SubBoard {
-        played: CellIndex,
-        required: CellIndex,
+        played: SmallCell,
+        required: SmallCell,
     },
 }
 
 impl Display for PlayCellError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             PlayCellError::Occupied(index) => write!(f, "cell {index:?} is occupied"),
             PlayCellError::Filled(index) => write!(f, "sub-board {index:?} is complete"),
@@ -1814,7 +1863,7 @@ impl Error for PlayCellError {}
 pub struct GameState {
     board: GameBoard,
     pub turn: Player,
-    required_sub_board: Option<CellIndex>,
+    required_sub_board: Option<SmallCell>,
 }
 
 impl GameState {
@@ -1834,23 +1883,23 @@ impl GameState {
         &self.board
     }
 
-    pub const fn is_sub_board_open(&self, sub_board_index: CellIndex) -> bool {
+    pub const fn is_sub_board_open(&self, sub_board_index: SmallCell) -> bool {
         self.board.results.is_cell_empty(sub_board_index)
     }
 
-    pub const fn is_sub_board_closed(&self, sub_board_index: CellIndex) -> bool {
+    pub const fn is_sub_board_closed(&self, sub_board_index: SmallCell) -> bool {
         self.board.results.is_cell_filled(sub_board_index)
     }
 
-    pub const fn is_sub_board_cat(&self, sub_board_index: CellIndex) -> bool {
+    pub const fn is_sub_board_cat(&self, sub_board_index: SmallCell) -> bool {
         self.board.results.is_cell_blocked(sub_board_index)
     }
 
-    pub const fn closed_sub_boards(&self) -> CellField {
+    pub const fn closed_sub_boards(&self) -> SmallField {
         self.board.results.filled_field()
     }
 
-    pub const fn open_sub_boards(&self) -> CellField {
+    pub const fn open_sub_boards(&self) -> SmallField {
         self.closed_sub_boards().inverse()
     }
 
@@ -1892,7 +1941,7 @@ impl GameState {
 
     /// The sub-board the current player must play in.
     /// If [`None`], they may choose.
-    pub const fn required_sub_board(&self) -> Option<CellIndex> {
+    pub const fn required_sub_board(&self) -> Option<SmallCell> {
         self.required_sub_board
     }
 
@@ -1905,7 +1954,7 @@ impl GameState {
     /// It is an error to require a player to play in a filled sub-board.
     pub const fn set_required_sub_board(
         &mut self,
-        sub_board_index: Option<CellIndex>,
+        sub_board_index: Option<SmallCell>,
     ) -> Result<(), SubBoardClosedError> {
         if let Some(sub_board_index) = sub_board_index
             && self.is_sub_board_closed(sub_board_index)
@@ -2025,7 +2074,7 @@ impl Default for GameState {
 }
 
 impl Display for GameState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let required_row = self.required_sub_board.map(|sb| sb.row().0);
         let required_col = self.required_sub_board.map(|sb| sb.col().0);
 
@@ -2073,14 +2122,14 @@ impl Display for GameState {
                 // If sub-board is complete, only one center symbol is drawn.
                 // Otherwise, draw each cell in the sub-board.
                 if let Some(winner) = sub_board.winner() {
-                    if sub_cell_index == CellIndex::CENTER {
+                    if sub_cell_index == SmallCell::CENTER {
                         write!(f, "{winner}")?;
                     } else {
                         write!(f, " ")?;
                     }
                 } else if sub_board.is_filled() {
                     // Cat game.
-                    if sub_cell_index == CellIndex::CENTER {
+                    if sub_cell_index == SmallCell::CENTER {
                         write!(f, "C")?;
                     } else {
                         write!(f, " ")?;
