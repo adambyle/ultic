@@ -10,10 +10,10 @@ fn line_index_out_of_range() {
 #[test]
 fn cell_index_offset_round_trip() {
     for offset in 0..9 {
-        let Some(cell_index) = SmallCell::try_from_field_offset(offset) else {
+        let Some(cell_index) = SmallCell::try_from_offset(offset) else {
             panic!("Valid cell index {offset} failed");
         };
-        assert_eq!(cell_index.field_offset(), offset);
+        assert_eq!(cell_index.offset(), offset);
     }
 }
 
