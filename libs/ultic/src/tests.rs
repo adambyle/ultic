@@ -158,7 +158,7 @@ fn cell_field_players_match_bits() {
         ];
 
         for (matrix, bits) in cases {
-            let cell_field = SmallField::from_player_matrix(matrix, player);
+            let cell_field = SmallField::from_occupant_matrix(matrix, player);
             assert_eq!(cell_field, SmallField(bits))
         }
     }
@@ -289,7 +289,7 @@ fn cell_field_complete() {
 fn cell_field_winning_cells() {
     for bits in 0..=SmallField::FILLED_BITS {
         let cell_field = SmallField(bits);
-        let winning_cells = cell_field.winning_cells();
+        let winning_cells = cell_field.completion_cells();
         if cell_field.is_complete() {
             // ALL bits not in field should still say win.
             assert_eq!(winning_cells, cell_field.inverse());
@@ -319,7 +319,7 @@ fn sub_board_xo_fields_round_trip() {
 
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let sub_board = SubBoard::from_xo_fields_unchecked(x_field, o_field);
+            let sub_board = SmallBoard::from_xo_fields_unchecked(x_field, o_field);
             assert_eq!(sub_board.x_field(), x_field);
             assert_eq!(sub_board.o_field(), o_field);
         }
@@ -339,12 +339,12 @@ fn sub_board_player_fields_eq_xo_fields() {
             let o_field = SmallField(o_bits);
 
             assert_eq!(
-                SubBoard::from_xo_fields_unchecked(x_field, o_field),
-                SubBoard::from_player_fields_unchecked(Player::X, x_field, o_field)
+                SmallBoard::from_xo_fields_unchecked(x_field, o_field),
+                SmallBoard::from_player_fields_unchecked(Player::X, x_field, o_field)
             );
             assert_eq!(
-                SubBoard::from_xo_fields_unchecked(x_field, o_field),
-                SubBoard::from_player_fields_unchecked(Player::O, o_field, x_field)
+                SmallBoard::from_xo_fields_unchecked(x_field, o_field),
+                SmallBoard::from_player_fields_unchecked(Player::O, o_field, x_field)
             );
         }
     }
@@ -356,9 +356,9 @@ fn sub_board_reject_overlapping_fields() {
         for o_bits in 0..=SmallField::FILLED_BITS {
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let result_xo = SubBoard::try_from_xo_fields(x_field, o_field);
-            let result_px = SubBoard::try_from_player_fields(Player::X, x_field, o_field);
-            let result_po = SubBoard::try_from_player_fields(Player::O, o_field, x_field);
+            let result_xo = SmallBoard::try_from_xo_fields(x_field, o_field);
+            let result_px = SmallBoard::try_from_player_fields(Player::X, x_field, o_field);
+            let result_po = SmallBoard::try_from_player_fields(Player::O, o_field, x_field);
 
             if x_bits & o_bits == 0 {
                 // No overlap; ok.
@@ -382,7 +382,7 @@ fn sub_board_reject_invalid_bits() {
         // X and O field bits cannot overlap.
         let x_bits = bits & 0b111_111_111;
         let o_bits = bits >> 9;
-        let result = SubBoard::try_from_bits(bits);
+        let result = SmallBoard::try_from_bits(bits);
 
         let overlap = x_bits & o_bits;
         if let Ok(sub_board) = result {
@@ -402,12 +402,12 @@ fn sub_board_player_matrix_round_trip() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
             let player_matrix = sub_board.to_player_matrix();
-            let from_matrix = SubBoard::from_player_matrix(player_matrix);
+            let from_matrix = SmallBoard::from_player_matrix(player_matrix);
             assert_eq!(sub_board, from_matrix);
         }
     }
@@ -420,7 +420,7 @@ fn sub_board_player_matrix_from_bits() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
@@ -453,7 +453,7 @@ fn sub_board_variable_player_field() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
@@ -470,7 +470,7 @@ fn sub_board_filled_cells() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
@@ -487,7 +487,7 @@ fn sub_board_unfilled_cells() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
@@ -504,7 +504,7 @@ fn sub_board_cell_occupancy() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
@@ -547,14 +547,14 @@ fn sub_board_set_field() {
 
             // Completely zero out other field.
             let mut sub_board =
-                SubBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
+                SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
             sub_board.set_player_field(player.other(), field);
             assert_eq!(sub_board.player_field(player), SmallField::EMPTY);
             assert_eq!(sub_board.player_field(player.other()), field);
             assert_eq!(sub_board.filled_cells(), field);
 
             // Zero out part of other field.
-            let mut sub_board = SubBoard::from_player_fields_unchecked(
+            let mut sub_board = SmallBoard::from_player_fields_unchecked(
                 player,
                 SmallField::FILLED,
                 SmallField::EMPTY,
@@ -566,7 +566,7 @@ fn sub_board_set_field() {
 
             // Complementary fields create filled sub board.
             let mut sub_board =
-                SubBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
+                SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
             sub_board.set_player_field(player.other(), field.inverse());
             assert_eq!(sub_board.player_field(player), field);
             assert_eq!(sub_board.player_field(player.other()), field.inverse());
@@ -592,7 +592,7 @@ fn sub_board_is_filled() {
             // Only valid boards tested.
             let x_field = SmallField(x_bits);
             let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SubBoard::try_from_xo_fields(x_field, o_field) else {
+            let Ok(sub_board) = SmallBoard::try_from_xo_fields(x_field, o_field) else {
                 continue;
             };
 
