@@ -196,6 +196,29 @@ impl SmallCell {
     pub const fn to_field(self) -> SmallField {
         SmallField(self.mask())
     }
+
+    /// Returns a [`BigField`] with the corresponding subfield to this
+    /// cell entirely filled (see [`SmallField::expand`]).
+    pub const fn to_expanded_field(self) -> BigField {
+        let bits = (SmallField::FILLED_BITS as u128) << (self.0 * 9);
+        BigField(bits)
+    }
+
+    /// Returns a [`BigField`] with this cell set in each of the
+    /// subfields (see [`SmallField::replicate`]).
+    pub const fn to_replicated_field(self) -> BigField {
+        const MASK: u128 = 1
+            | 1 << 9
+            | 1 << (9 * 2)
+            | 1 << (9 * 3)
+            | 1 << (9 * 4)
+            | 1 << (9 * 5)
+            | 1 << (9 * 6)
+            | 1 << (9 * 7)
+            | 1 << (9 * 8);
+        let bits = MASK << self.0;
+        BigField(bits)
+    }
 }
 
 impl Debug for SmallCell {
@@ -373,6 +396,67 @@ impl SmallField {
         Self::COMPLETION_CELLS[self.0 as usize]
     }
 
+    // Private table, indexed by field, returns a big field
+    // of cells with the small field expanded.
+    const EXPAND: [BigField; Self::COUNT] = {
+        let mut table = [BigField::EMPTY; Self::COUNT];
+        let mut field_bits = 0;
+        // For all bit combinations:
+        while field_bits <= Self::FILLED_BITS {
+            let field = Self(field_bits);
+
+            // Build expanded field.
+            let mut big_field_bits = 0;
+            let mut offset = 0;
+            // For each cell:
+            while offset < 9 {
+                let cell = SmallCell(offset);
+                if field.is_set(cell) {
+                    big_field_bits |= (Self::FILLED_BITS as u128) << (offset * 9);
+                }
+                offset += 1;
+            }
+
+            table[field_bits as usize] = BigField(big_field_bits);
+            field_bits += 1;
+        }
+        table
+    };
+
+    /// Returns a [`BigField`] where the set cells in this field
+    /// correspond to filled subfields and the unset cells correspond
+    /// to empty subfields.
+    pub const fn expand(self) -> BigField {
+        Self::EXPAND[self.0 as usize]
+    }
+
+    // Private table, indexed by field, returns a big field
+    // with the small field replicated as each of the subfields.
+    const REPLICATE: [BigField; Self::COUNT] = {
+        let mut table = [BigField::EMPTY; Self::COUNT];
+        let mut small_field_bits = 0;
+        // For all bit combinations:
+        while small_field_bits <= Self::FILLED_BITS {
+            // Build distributed field.
+            let mut big_field_bits = 0;
+            let mut offset = 0;
+            // For each cell:
+            while offset < 9 {
+                big_field_bits |= (small_field_bits as u128) << (offset * 9);
+                offset += 1;
+            }
+
+            table[small_field_bits as usize] = BigField(big_field_bits);
+            small_field_bits += 1;
+        }
+        table
+    };
+
+    /// Returns a [`BigField`] with this field as each of the subfields.
+    pub const fn replicate(self) -> BigField {
+        Self::REPLICATE[self.0 as usize]
+    }
+
     // Values and properties.
 
     /// The binary representation of the field.
@@ -447,16 +531,18 @@ impl SmallField {
         matrix
     }
 
-    /// Returns a [`BigField`] where the set cells in this field
-    /// correspond to filled subfields and the unset cells correspond
-    /// to empty subfields.
-    pub const fn expand(self) -> BigField {
-        todo!()
-    }
-
-    /// Returns a [`BigField`] with this field as each of the subfields.
-    pub const fn distribute(self) -> BigField {
-        todo!()
+    /// Maps a function onto the set cells in this field to produce a [`BigField`].
+    ///
+    /// The function takes each set cell in the field, in order,
+    /// and it returns a [`SmallField`]. That field becomes the subfield
+    /// in the big field corresponding to the cell.
+    pub fn map_set_cells<F: FnMut(SmallCell) -> SmallField>(self, mut f: F) -> BigField {
+        let mut bits = 0;
+        for cell in self {
+            let small_field_bits = f(cell).0 as u128;
+            bits |= small_field_bits << (cell.offset() * 9);
+        }
+        BigField(bits)
     }
 
     /// Maps a function onto the cells in this field to produce a [`BigField`].
@@ -464,8 +550,15 @@ impl SmallField {
     /// The function takes the cell and whether the cell is set as arguments,
     /// and it returns a [`SmallField`]. That field becomes the subfield
     /// in the big field corresponding to the cell.
-    pub fn map<F: FnMut(SmallCell, bool) -> SmallField>(self, f: F) -> BigField {
-        todo!()
+    pub fn map<F: FnMut(SmallCell, bool) -> SmallField>(self, mut f: F) -> BigField {
+        let mut bits = 0;
+        for offset in 0..9 {
+            let cell = SmallCell(offset);
+            let is_set = self.is_set(cell);
+            let small_field_bits = f(cell, is_set).0 as u128;
+            bits |= small_field_bits << (offset * 9);
+        }
+        BigField(bits)
     }
 
     // Misc.
