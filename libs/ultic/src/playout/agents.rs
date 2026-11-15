@@ -1,13 +1,13 @@
 use std::io;
 
-use crate::{BigField, GameCellIndex, GameLineIndex, Player, playout::Agent};
+use crate::{BigCell, BigField, BigIndex, Player, playout::Agent};
 
 use super::PlayoutSnapshot;
 
 pub struct StdinAgent;
 
 impl Agent for StdinAgent {
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
         println!("Enter cell row col (1-9):");
         let stdin = io::stdin();
         let mut input = String::new();
@@ -27,15 +27,15 @@ impl Agent for StdinAgent {
                 eprintln!("Invalid col number");
                 continue;
             };
-            let Some(row) = GameLineIndex::try_from_value(row.wrapping_sub(1)) else {
+            let Some(row) = BigIndex::try_from_value(row.wrapping_sub(1)) else {
                 eprintln!("Row number not 1-9");
                 continue;
             };
-            let Some(col) = GameLineIndex::try_from_value(col.wrapping_sub(1)) else {
+            let Some(col) = BigIndex::try_from_value(col.wrapping_sub(1)) else {
                 eprintln!("Col number not 1-9");
                 continue;
             };
-            let cell_index = GameCellIndex::from_row_col(row, col);
+            let cell_index = BigCell::from_row_col(row, col);
             if let Err(err) = state.check_cell_legal(cell_index) {
                 eprintln!("Illegal play: {err}");
                 continue;
@@ -50,7 +50,7 @@ impl Agent for StdinAgent {
 pub struct FirstOptionAgent;
 
 impl Agent for FirstOptionAgent {
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
         state.legal_cells.into_iter().next().unwrap()
     }
 }
@@ -116,7 +116,7 @@ impl DefensiveAgentFields {
 pub struct DefensiveAgent;
 
 impl Agent for DefensiveAgent {
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
         let fields = DefensiveAgentFields::from(state);
 
         (fields.riskless_winning.into_iter().next())
@@ -137,7 +137,7 @@ pub mod rand {
     pub struct RandomAgent;
 
     impl Agent for RandomAgent {
-        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
             state.legal_cells().random().unwrap()
         }
     }
@@ -148,7 +148,7 @@ pub mod rand {
     pub struct RandomDefensiveAgent;
 
     impl Agent for RandomDefensiveAgent {
-        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
             let fields = DefensiveAgentFields::from(state);
 
             (fields.riskless_winning.random())

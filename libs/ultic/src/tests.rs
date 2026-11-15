@@ -189,14 +189,14 @@ fn cell_field_single_bit_offset() {
     for (bits, offset) in cases {
         // Bit at offset is 1.
         let cell_field = SmallField(bits);
-        assert!(cell_field.is_set(SmallCell(offset)));
+        assert!(cell_field.is_cell_set(SmallCell(offset)));
 
         // All other bits are 0.
         for other_offset in 0..9 {
             if other_offset == offset {
                 continue;
             }
-            assert!(!cell_field.is_set(SmallCell(other_offset)));
+            assert!(!cell_field.is_cell_set(SmallCell(other_offset)));
         }
     }
 }
@@ -205,15 +205,15 @@ fn cell_field_single_bit_offset() {
 fn cell_field_mixed_bits() {
     let cell_field = SmallField(0b101_010_011);
 
-    assert!(cell_field.is_set(SmallCell(0)));
-    assert!(cell_field.is_set(SmallCell(1)));
-    assert!(!cell_field.is_set(SmallCell(2)));
-    assert!(!cell_field.is_set(SmallCell(3)));
-    assert!(cell_field.is_set(SmallCell(4)));
-    assert!(!cell_field.is_set(SmallCell(5)));
-    assert!(cell_field.is_set(SmallCell(6)));
-    assert!(!cell_field.is_set(SmallCell(7)));
-    assert!(cell_field.is_set(SmallCell(8)));
+    assert!(cell_field.is_cell_set(SmallCell(0)));
+    assert!(cell_field.is_cell_set(SmallCell(1)));
+    assert!(!cell_field.is_cell_set(SmallCell(2)));
+    assert!(!cell_field.is_cell_set(SmallCell(3)));
+    assert!(cell_field.is_cell_set(SmallCell(4)));
+    assert!(!cell_field.is_cell_set(SmallCell(5)));
+    assert!(cell_field.is_cell_set(SmallCell(6)));
+    assert!(!cell_field.is_cell_set(SmallCell(7)));
+    assert!(cell_field.is_cell_set(SmallCell(8)));
 }
 
 #[test]
@@ -221,15 +221,15 @@ fn cell_field_set() {
     for offset in 0..9 {
         let mut cell_field = SmallField(0);
         let cell_index = SmallCell(offset);
-        cell_field.set(cell_index, true);
-        assert!(cell_field.is_set(cell_index));
+        cell_field.set_cell(cell_index, true);
+        assert!(cell_field.is_cell_set(cell_index));
 
         // Check other bits unchanged.
         for other_offset in 0..9 {
             if offset == other_offset {
                 continue;
             }
-            assert!(!cell_field.is_set(SmallCell(other_offset)));
+            assert!(!cell_field.is_cell_set(SmallCell(other_offset)));
         }
     }
 }
@@ -239,15 +239,15 @@ fn cell_field_unset() {
     for offset in 0..9 {
         let mut cell_field = SmallField(0b111_111_111);
         let cell_index = SmallCell(offset);
-        cell_field.set(cell_index, false);
-        assert!(!cell_field.is_set(cell_index));
+        cell_field.set_cell(cell_index, false);
+        assert!(!cell_field.is_cell_set(cell_index));
 
         // Check other bits unchanged.
         for other_offset in 0..9 {
             if offset == other_offset {
                 continue;
             }
-            assert!(cell_field.is_set(SmallCell(other_offset)));
+            assert!(cell_field.is_cell_set(SmallCell(other_offset)));
         }
     }
 }
@@ -259,8 +259,11 @@ fn cell_field_toggle() {
     for offset in 0..9 {
         let mut cell_field = cell_field;
         let cell_index = SmallCell(offset);
-        cell_field.toggle(cell_index);
-        assert_eq!(cell_field.is_set(cell_index), inverse.is_set(cell_index));
+        cell_field.toggle_cell(cell_index);
+        assert_eq!(
+            cell_field.is_cell_set(cell_index),
+            inverse.is_cell_set(cell_index)
+        );
     }
 }
 
@@ -296,12 +299,12 @@ fn cell_field_winning_cells() {
         } else {
             for index in winning_cells {
                 let mut winning_field = cell_field;
-                winning_field.set(index, true);
+                winning_field.set_cell(index, true);
                 assert!(winning_field.is_complete());
             }
             for index in winning_cells.inverse() {
                 let mut losing_field = cell_field;
-                losing_field.set(index, true);
+                losing_field.set_cell(index, true);
                 assert!(!losing_field.is_complete());
             }
         }

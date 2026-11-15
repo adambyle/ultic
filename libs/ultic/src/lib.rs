@@ -371,16 +371,16 @@ impl SmallField {
             while offset < 9 {
                 let cell = SmallCell(offset);
                 // Already set cells are omitted from the completion field.
-                if field.is_set(cell) {
+                if field.is_cell_set(cell) {
                     offset += 1;
                     continue;
                 }
                 // If field with cell set is complete, add cell to
                 // completion field.
                 let mut with_cell_set = field;
-                with_cell_set.toggle(cell);
+                with_cell_set.toggle_cell(cell);
                 if with_cell_set.is_complete() {
-                    completion_field.toggle(cell);
+                    completion_field.toggle_cell(cell);
                 }
                 offset += 1;
             }
@@ -411,7 +411,7 @@ impl SmallField {
             // For each cell:
             while offset < 9 {
                 let cell = SmallCell(offset);
-                if field.is_set(cell) {
+                if field.is_cell_set(cell) {
                     big_field_bits |= (Self::FILLED_BITS as u128) << (offset * 9);
                 }
                 offset += 1;
@@ -481,7 +481,7 @@ impl SmallField {
     }
 
     /// Returns [`true`] if the cell is set in the field.
-    pub const fn is_set(self, cell: SmallCell) -> bool {
+    pub const fn is_cell_set(self, cell: SmallCell) -> bool {
         self.0 & cell.mask() != 0
     }
 
@@ -493,7 +493,7 @@ impl SmallField {
     // Mutation.
 
     /// Changes the state of a cell in the field.
-    pub const fn set(&mut self, cell: SmallCell, filled: bool) {
+    pub const fn set_cell(&mut self, cell: SmallCell, filled: bool) {
         if filled {
             self.0 |= cell.mask();
         } else {
@@ -503,7 +503,7 @@ impl SmallField {
 
     /// Toggle the state of a cell in the field
     /// (set changes to unset and vice versa).
-    pub const fn toggle(&mut self, cell: SmallCell) {
+    pub const fn toggle_cell(&mut self, cell: SmallCell) {
         self.0 ^= cell.mask();
     }
 
@@ -550,11 +550,11 @@ impl SmallField {
     /// The function takes the cell and whether the cell is set as arguments,
     /// and it returns a [`SmallField`]. That field becomes the subfield
     /// in the big field corresponding to the cell.
-    pub fn map<F: FnMut(SmallCell, bool) -> SmallField>(self, mut f: F) -> BigField {
+    pub fn map_cell_states<F: FnMut(SmallCell, bool) -> SmallField>(self, mut f: F) -> BigField {
         let mut bits = 0;
         for offset in 0..9 {
             let cell = SmallCell(offset);
-            let is_set = self.is_set(cell);
+            let is_set = self.is_cell_set(cell);
             let small_field_bits = f(cell, is_set).0 as u128;
             bits |= small_field_bits << (offset * 9);
         }
@@ -817,7 +817,7 @@ impl SmallBoard {
 
     /// Returns [`true`] if the given cell is occupied by either player.
     pub const fn is_cell_occupied(self, cell: SmallCell) -> bool {
-        self.occupied_cells().is_set(cell)
+        self.occupied_cells().is_cell_set(cell)
     }
 
     /// Returns [`true`] if the given cell is not occupied by either player.
@@ -827,7 +827,7 @@ impl SmallBoard {
 
     /// Returns [`true`] if the given cell is occupied by the given player.
     pub const fn is_cell_occupied_by(self, cell: SmallCell, player: Player) -> bool {
-        self.player_cells(player).is_set(cell)
+        self.player_cells(player).is_cell_set(cell)
     }
 
     /// Returns the state of a cell on the board: X, O, or [`None`].
@@ -1148,7 +1148,7 @@ impl ResultsBoard {
     }
 
     pub const fn is_cell_filled(self, space: SmallCell) -> bool {
-        self.filled_field().is_set(space)
+        self.filled_field().is_cell_set(space)
     }
 
     pub const fn is_cell_empty(self, space: SmallCell) -> bool {
@@ -1156,7 +1156,7 @@ impl ResultsBoard {
     }
 
     pub const fn is_cell_occupied_by(self, space: SmallCell, player: Player) -> bool {
-        self.player_field(player).is_set(space)
+        self.player_field(player).is_cell_set(space)
     }
 
     /// Whether the space is occupied by either X or O.
@@ -1372,23 +1372,23 @@ impl Display for ResultsBoard {
 
 /// A row or column index on the larger game board (0-8).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct GameLineIndex(u8);
+pub struct BigIndex(u8);
 
-impl GameLineIndex {
+impl BigIndex {
     pub const ALL: [Self; 9] = [
-        GameLineIndex(0),
-        GameLineIndex(1),
-        GameLineIndex(2),
-        GameLineIndex(3),
-        GameLineIndex(4),
-        GameLineIndex(5),
-        GameLineIndex(6),
-        GameLineIndex(7),
-        GameLineIndex(8),
+        BigIndex(0),
+        BigIndex(1),
+        BigIndex(2),
+        BigIndex(3),
+        BigIndex(4),
+        BigIndex(5),
+        BigIndex(6),
+        BigIndex(7),
+        BigIndex(8),
     ];
 
     pub const fn from_board_cell_indices(board_index: SmallIndex, cell_index: SmallIndex) -> Self {
-        GameLineIndex(board_index.0 * 3 + cell_index.0)
+        BigIndex(board_index.0 * 3 + cell_index.0)
     }
 
     pub const fn board_index(self) -> SmallIndex {
@@ -1401,7 +1401,7 @@ impl GameLineIndex {
 
     pub const fn try_from_value(value: u8) -> Option<Self> {
         if value < 9 {
-            Some(GameLineIndex(value))
+            Some(BigIndex(value))
         } else {
             None
         }
@@ -1413,11 +1413,11 @@ impl GameLineIndex {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GameCellIndex(u8);
+pub struct BigCell(u8);
 
-impl GameCellIndex {
+impl BigCell {
     pub const fn from_sub_indices(sub_board_index: SmallCell, sub_cell_index: SmallCell) -> Self {
-        GameCellIndex(sub_board_index.0 * 9 + sub_cell_index.0)
+        BigCell(sub_board_index.0 * 9 + sub_cell_index.0)
     }
 
     pub const fn sub_board_index(self) -> SmallCell {
@@ -1428,18 +1428,18 @@ impl GameCellIndex {
         SmallCell(self.0 % 9)
     }
 
-    pub const fn from_row_col(row: GameLineIndex, col: GameLineIndex) -> Self {
+    pub const fn from_row_col(row: BigIndex, col: BigIndex) -> Self {
         let sub_board_index = SmallCell::from_row_col(row.board_index(), col.board_index());
         let sub_cell_index = SmallCell::from_row_col(row.cell_index(), col.cell_index());
-        GameCellIndex::from_sub_indices(sub_board_index, sub_cell_index)
+        BigCell::from_sub_indices(sub_board_index, sub_cell_index)
     }
 
-    pub const fn row(self) -> GameLineIndex {
-        GameLineIndex(self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0)
+    pub const fn row(self) -> BigIndex {
+        BigIndex(self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0)
     }
 
-    pub const fn col(self) -> GameLineIndex {
-        GameLineIndex(self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0)
+    pub const fn col(self) -> BigIndex {
+        BigIndex(self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0)
     }
 
     pub const fn field_offset(self) -> u8 {
@@ -1451,7 +1451,7 @@ impl GameCellIndex {
     }
 }
 
-impl Debug for GameCellIndex {
+impl Debug for BigCell {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0;
         let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0;
@@ -1459,7 +1459,7 @@ impl Debug for GameCellIndex {
     }
 }
 
-impl Display for GameCellIndex {
+impl Display for BigCell {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0 + 1;
         let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0 + 1;
@@ -1521,7 +1521,7 @@ impl BigField {
         table
     };
 
-    pub const fn from_set_game_cell(game_cell_index: GameCellIndex) -> Self {
+    pub const fn from_set_game_cell(game_cell_index: BigCell) -> Self {
         BigField(game_cell_index.field_mask())
     }
 
@@ -1565,7 +1565,7 @@ impl BigField {
         let mut bits = 0;
         for offset in 0..9 {
             let index = SmallCell(offset);
-            let is_set = cell_field.is_set(index);
+            let is_set = cell_field.is_cell_set(index);
             bits |= (f(index, is_set).0 as u128) << (offset * 9);
         }
         BigField(bits)
@@ -1695,11 +1695,11 @@ impl BigField {
         BigField::from_bits(!self.0)
     }
 
-    pub const fn cell(self, cell_index: GameCellIndex) -> bool {
+    pub const fn cell(self, cell_index: BigCell) -> bool {
         self.0 & cell_index.field_mask() != 0
     }
 
-    pub const fn set_cell(&mut self, cell_index: GameCellIndex, filled: bool) {
+    pub const fn set_cell(&mut self, cell_index: BigCell, filled: bool) {
         if filled {
             self.0 |= cell_index.field_mask();
         } else {
@@ -1707,7 +1707,7 @@ impl BigField {
         }
     }
 
-    pub const fn toggle_cell(&mut self, cell_index: GameCellIndex) {
+    pub const fn toggle_cell(&mut self, cell_index: BigCell) {
         self.0 ^= cell_index.field_mask();
     }
 
@@ -1721,7 +1721,7 @@ impl BigField {
     }
 
     #[cfg(feature = "rand")]
-    pub fn random(self) -> Option<GameCellIndex> {
+    pub fn random(self) -> Option<BigCell> {
         if self.0 == 0 {
             return None;
         }
@@ -1763,11 +1763,11 @@ impl Not for BigField {
 }
 
 impl IntoIterator for BigField {
-    type Item = GameCellIndex;
-    type IntoIter = GameCellFieldIter;
+    type Item = BigCell;
+    type IntoIter = BigFieldIter;
 
-    fn into_iter(self) -> GameCellFieldIter {
-        GameCellFieldIter(self.0)
+    fn into_iter(self) -> BigFieldIter {
+        BigFieldIter(self.0)
     }
 }
 
@@ -1787,9 +1787,9 @@ impl Debug for BigField {
 
 impl Display for BigField {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for row in GameLineIndex::ALL {
-            for col in GameLineIndex::ALL {
-                let cell_index = GameCellIndex::from_row_col(row, col);
+        for row in BigIndex::ALL {
+            for col in BigIndex::ALL {
+                let cell_index = BigCell::from_row_col(row, col);
                 let symbol = if self.cell(cell_index) { "1" } else { "0" };
                 write!(f, "{symbol}")?;
                 if col.0 == 2 || col.0 == 5 {
@@ -1807,10 +1807,10 @@ impl Display for BigField {
 
 /// Iterator over the set cells of a [`GameCellField`], lowest index first.
 #[derive(Clone, Debug)]
-pub struct GameCellFieldIter(u128);
+pub struct BigFieldIter(u128);
 
-impl Iterator for GameCellFieldIter {
-    type Item = GameCellIndex;
+impl Iterator for BigFieldIter {
+    type Item = BigCell;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.0 == 0 {
@@ -1819,7 +1819,7 @@ impl Iterator for GameCellFieldIter {
         let bit_index = self.0.trailing_zeros();
         // Clear the lowest set bit.
         self.0 &= self.0 - 1;
-        Some(GameCellIndex(bit_index as u8))
+        Some(BigCell(bit_index as u8))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1828,18 +1828,18 @@ impl Iterator for GameCellFieldIter {
     }
 }
 
-impl ExactSizeIterator for GameCellFieldIter {}
+impl ExactSizeIterator for BigFieldIter {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GameBoard {
+pub struct BigBoard {
     results: ResultsBoard,
     x_field: BigField,
     o_field: BigField,
 }
 
-impl GameBoard {
+impl BigBoard {
     pub const fn new() -> Self {
-        GameBoard {
+        BigBoard {
             results: ResultsBoard::EMPTY,
             x_field: BigField::EMPTY,
             o_field: BigField::EMPTY,
@@ -1890,7 +1890,7 @@ impl GameBoard {
         self.update_sub_board_result(sub_board_index, sub_board);
     }
 
-    pub const fn set_cell_played(&mut self, cell_index: GameCellIndex, player: Player) {
+    pub const fn set_cell_played(&mut self, cell_index: BigCell, player: Player) {
         let sub_board_index = cell_index.sub_board_index();
         let sub_board_space = cell_index.sub_cell_index();
         let mut sub_board = self.sub_board(sub_board_index);
@@ -1899,11 +1899,7 @@ impl GameBoard {
     }
 
     /// Assumes the space is empty and the sub-board is open.
-    pub(crate) const fn set_cell_played_unchecked(
-        &mut self,
-        cell_index: GameCellIndex,
-        player: Player,
-    ) {
+    pub(crate) const fn set_cell_played_unchecked(&mut self, cell_index: BigCell, player: Player) {
         match player {
             Player::X => self.x_field.toggle_cell(cell_index),
             Player::O => self.o_field.toggle_cell(cell_index),
@@ -1917,7 +1913,7 @@ impl GameBoard {
         }
     }
 
-    pub const fn set_cell_empty(&mut self, cell_index: GameCellIndex) {
+    pub const fn set_cell_empty(&mut self, cell_index: BigCell) {
         let sub_board_index = cell_index.sub_board_index();
         let sub_board_space = cell_index.sub_cell_index();
         let mut sub_board = self.sub_board(sub_board_index);
@@ -1933,28 +1929,28 @@ impl GameBoard {
         BigField::from_bits(!(self.x_field.0 | self.o_field.0))
     }
 
-    pub const fn is_cell_occupied(self, cell_index: GameCellIndex) -> bool {
+    pub const fn is_cell_occupied(self, cell_index: BigCell) -> bool {
         self.filled_cells().cell(cell_index)
     }
 
     /// Whether the cell is not occupied by either player, discounting
     /// whether the corresponding sub-board is open.
-    pub const fn is_cell_unoccupied(self, cell_index: GameCellIndex) -> bool {
+    pub const fn is_cell_unoccupied(self, cell_index: BigCell) -> bool {
         !self.is_cell_occupied(cell_index)
     }
 
     /// Whether the cell is open and legal to play in; that is,
     /// the sub-board is open.
-    pub const fn is_cell_open(self, cell_index: GameCellIndex) -> bool {
+    pub const fn is_cell_open(self, cell_index: BigCell) -> bool {
         self.results.is_cell_empty(cell_index.sub_board_index())
             && self.is_cell_unoccupied(cell_index)
     }
 
-    pub const fn is_cell_occupied_by(self, cell_index: GameCellIndex, player: Player) -> bool {
+    pub const fn is_cell_occupied_by(self, cell_index: BigCell, player: Player) -> bool {
         self.player_field(player).cell(cell_index)
     }
 
-    pub const fn cell_player(self, cell_index: GameCellIndex) -> Option<Player> {
+    pub const fn cell_player(self, cell_index: BigCell) -> Option<Player> {
         if self.is_cell_occupied_by(cell_index, Player::X) {
             Some(Player::X)
         } else if self.is_cell_occupied_by(cell_index, Player::O) {
@@ -1988,13 +1984,13 @@ impl GameBoard {
     }
 }
 
-impl Default for GameBoard {
+impl Default for BigBoard {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Debug for GameBoard {
+impl Debug for BigBoard {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for offset in 0..9 {
             let sub_board_index = SmallCell(offset);
@@ -2008,11 +2004,11 @@ impl Debug for GameBoard {
     }
 }
 
-impl Display for GameBoard {
+impl Display for BigBoard {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        for row in GameLineIndex::ALL {
-            for col in GameLineIndex::ALL {
-                let cell_index = GameCellIndex::from_row_col(row, col);
+        for row in BigIndex::ALL {
+            for col in BigIndex::ALL {
+                let cell_index = BigCell::from_row_col(row, col);
                 match self.cell_player(cell_index) {
                     Some(player) => write!(f, "{player}"),
                     None => write!(f, "."),
@@ -2033,9 +2029,9 @@ impl Display for GameBoard {
 /// Error returned when a player is required to play in
 /// a filled sub-board.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SubBoardClosedError(pub SmallCell);
+pub struct SubboardClosedError(pub SmallCell);
 
-impl Display for SubBoardClosedError {
+impl Display for SubboardClosedError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -2045,13 +2041,13 @@ impl Display for SubBoardClosedError {
     }
 }
 
-impl Error for SubBoardClosedError {}
+impl Error for SubboardClosedError {}
 
 #[derive(Clone, Copy, Debug)]
 pub enum PlayCellError {
-    Occupied(GameCellIndex),
+    Occupied(BigCell),
     Filled(SmallCell),
-    SubBoard {
+    Subboard {
         played: SmallCell,
         required: SmallCell,
     },
@@ -2062,7 +2058,7 @@ impl Display for PlayCellError {
         match self {
             PlayCellError::Occupied(index) => write!(f, "cell {index:?} is occupied"),
             PlayCellError::Filled(index) => write!(f, "sub-board {index:?} is complete"),
-            PlayCellError::SubBoard { played, required } => {
+            PlayCellError::Subboard { played, required } => {
                 write!(f, "must play in sub-board {required:?}, not {played:?}")
             }
         }
@@ -2073,7 +2069,7 @@ impl Error for PlayCellError {}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct GameState {
-    board: GameBoard,
+    board: BigBoard,
     pub turn: Player,
     required_sub_board: Option<SmallCell>,
 }
@@ -2081,7 +2077,7 @@ pub struct GameState {
 impl GameState {
     pub const fn new() -> Self {
         GameState {
-            board: GameBoard::new(),
+            board: BigBoard::new(),
             turn: Player::X,
             required_sub_board: None,
         }
@@ -2091,7 +2087,7 @@ impl GameState {
         self.turn = self.turn.other()
     }
 
-    pub const fn board(&self) -> &GameBoard {
+    pub const fn board(&self) -> &BigBoard {
         &self.board
     }
 
@@ -2139,7 +2135,7 @@ impl GameState {
     ///
     /// Doing so may change `required_sub_board` to [`None`] if the
     /// sub-board in question is filled.
-    pub const fn set_board(&mut self, board: GameBoard) {
+    pub const fn set_board(&mut self, board: BigBoard) {
         self.board = board;
 
         let Some(sub_board_index) = self.required_sub_board else {
@@ -2167,26 +2163,26 @@ impl GameState {
     pub const fn set_required_sub_board(
         &mut self,
         sub_board_index: Option<SmallCell>,
-    ) -> Result<(), SubBoardClosedError> {
+    ) -> Result<(), SubboardClosedError> {
         if let Some(sub_board_index) = sub_board_index
             && self.is_sub_board_closed(sub_board_index)
         {
-            return Err(SubBoardClosedError(sub_board_index));
+            return Err(SubboardClosedError(sub_board_index));
         }
 
         self.required_sub_board = sub_board_index;
         Ok(())
     }
 
-    pub const fn cell_player(&self, cell_index: GameCellIndex) -> Option<Player> {
+    pub const fn cell_player(&self, cell_index: BigCell) -> Option<Player> {
         self.board.cell_player(cell_index)
     }
 
-    pub const fn is_cell_open(&self, cell_index: GameCellIndex) -> bool {
+    pub const fn is_cell_open(&self, cell_index: BigCell) -> bool {
         self.board.is_cell_open(cell_index)
     }
 
-    pub const fn is_cell_legal(&self, cell_index: GameCellIndex) -> bool {
+    pub const fn is_cell_legal(&self, cell_index: BigCell) -> bool {
         if let Some(required_sub_board) = self.required_sub_board {
             cell_index.sub_board_index().0 == required_sub_board.0
                 && self.board.is_cell_unoccupied(cell_index)
@@ -2195,7 +2191,7 @@ impl GameState {
         }
     }
 
-    pub const fn check_cell_legal(&self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+    pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if self.is_cell_legal(cell_index) {
             Ok(())
         } else {
@@ -2226,7 +2222,7 @@ impl GameState {
     ///
     /// Assumes the specified cell is empty and the sub-board is open. It is safe to call
     /// this function with any game cell in the field [`legal_cells`](Self::legal_cells).
-    pub const fn play_cell_unchecked(&mut self, cell_index: GameCellIndex) {
+    pub const fn play_cell_unchecked(&mut self, cell_index: BigCell) {
         self.board.set_cell_played_unchecked(cell_index, self.turn);
         let next_sub_board = cell_index.sub_cell_index();
         self.required_sub_board = if self.is_sub_board_closed(next_sub_board) {
@@ -2238,12 +2234,12 @@ impl GameState {
     }
 
     // Determine cause of illegal cell.
-    pub(crate) const fn play_cell_error(&self, cell_index: GameCellIndex) -> PlayCellError {
+    pub(crate) const fn play_cell_error(&self, cell_index: BigCell) -> PlayCellError {
         let played_sub_board = cell_index.sub_board_index();
         if let Some(required_sub_board) = self.required_sub_board
             && played_sub_board.0 != required_sub_board.0
         {
-            PlayCellError::SubBoard {
+            PlayCellError::Subboard {
                 played: played_sub_board,
                 required: required_sub_board,
             }
@@ -2260,7 +2256,7 @@ impl GameState {
     ///
     /// Returns an error if the move is invalid based on the cell being occupied or
     /// the cell not being in the required sub-board.
-    pub const fn play_cell(&mut self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+    pub const fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if self.is_cell_legal(cell_index) {
             self.play_cell_unchecked(cell_index);
             return Ok(());
@@ -2296,7 +2292,7 @@ impl Display for GameState {
             _ => "",
         };
 
-        for row in GameLineIndex::ALL {
+        for row in BigIndex::ALL {
             let is_block_start_row = row.0 == 0 || row.0 == 3 || row.0 == 6;
             let is_block_end_row = row.0 == 2 || row.0 == 5 || row.0 == 8;
             let is_border_row = Some(row.board_index().0) == required_row;
@@ -2310,7 +2306,7 @@ impl Display for GameState {
                 }
             }
 
-            for col in GameLineIndex::ALL {
+            for col in BigIndex::ALL {
                 let is_block_start_col = col.0 == 0 || col.0 == 3 || col.0 == 6;
                 let is_block_end_col = col.0 == 2 || col.0 == 5 || col.0 == 8;
                 let is_border_col = Some(col.board_index().0) == required_col;
@@ -2324,7 +2320,7 @@ impl Display for GameState {
                     }
                 }
 
-                let cell_index = GameCellIndex::from_row_col(row, col);
+                let cell_index = BigCell::from_row_col(row, col);
                 let sub_board_index = cell_index.sub_board_index();
                 let sub_cell_index = cell_index.sub_cell_index();
                 let sub_board = self.board.sub_board(sub_board_index);

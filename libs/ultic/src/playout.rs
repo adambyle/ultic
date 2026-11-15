@@ -3,7 +3,7 @@
 
 use std::{error::Error, fmt::Display};
 
-use crate::{BigField, GameCellIndex, GameState, PlayCellError, Player};
+use crate::{BigCell, BigField, GameState, PlayCellError, Player};
 
 /// Built-in agents.
 pub mod agents;
@@ -71,7 +71,7 @@ impl PlayoutSnapshot {
         self.legal_cells
     }
 
-    pub const fn check_cell_legal(&self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+    pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if self.legal_cells.cell(cell_index) {
             Ok(())
         } else {
@@ -79,7 +79,7 @@ impl PlayoutSnapshot {
         }
     }
 
-    pub fn play_cell(&mut self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+    pub fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if !self.legal_cells.cell(cell_index) {
             let err = self.game_state.play_cell(cell_index).unwrap_err();
             return Err(err);
@@ -103,7 +103,7 @@ impl Default for PlayoutSnapshot {
 pub struct HistoryFromPlaysError {
     pub game_state: GameState,
     pub turn_index: usize,
-    pub played_cell: GameCellIndex,
+    pub played_cell: BigCell,
     pub play_error: PlayCellError,
 }
 
@@ -121,7 +121,7 @@ impl Error for HistoryFromPlaysError {}
 
 #[derive(Clone, Debug)]
 pub struct PlayoutHistory {
-    played_cells: Vec<GameCellIndex>,
+    played_cells: Vec<BigCell>,
     game_state: GameState,
     legal_cells: BigField,
 }
@@ -136,7 +136,7 @@ impl PlayoutHistory {
         }
     }
 
-    pub fn from_played_cells_unchecked(played_cells: Vec<GameCellIndex>) -> Self {
+    pub fn from_played_cells_unchecked(played_cells: Vec<BigCell>) -> Self {
         let mut game_state = GameState::new();
         for cell_index in &played_cells {
             game_state.play_cell_unchecked(*cell_index);
@@ -148,9 +148,7 @@ impl PlayoutHistory {
         }
     }
 
-    pub fn from_played_cells(
-        played_cells: Vec<GameCellIndex>,
-    ) -> Result<Self, HistoryFromPlaysError> {
+    pub fn from_played_cells(played_cells: Vec<BigCell>) -> Result<Self, HistoryFromPlaysError> {
         let mut game_state = GameState::new();
         for (turn_index, cell_index) in played_cells.iter().enumerate() {
             game_state
@@ -181,7 +179,7 @@ impl PlayoutHistory {
         self.legal_cells
     }
 
-    pub const fn check_cell_legal(&self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+    pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if self.legal_cells.cell(cell_index) {
             Ok(())
         } else {
@@ -201,15 +199,13 @@ impl PlayoutHistory {
         self.into_iter()
     }
 
-    pub fn played_cells(&self) -> &[GameCellIndex] {
+    pub fn played_cells(&self) -> &[BigCell] {
         &self.played_cells
     }
 
     /// Returns all snapshots except the latest snapshot, zipped with the index
     /// of the cell played after each snapshot.
-    pub fn leadup_snapshots(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (PlayoutSnapshot, GameCellIndex)> {
+    pub fn leadup_snapshots(&self) -> impl ExactSizeIterator<Item = (PlayoutSnapshot, BigCell)> {
         self.snapshots().zip(self.played_cells.iter().cloned())
     }
 
@@ -221,7 +217,7 @@ impl PlayoutHistory {
         }
     }
 
-    pub fn play_cell(&mut self, cell_index: GameCellIndex) -> Result<(), PlayCellError> {
+    pub fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if !self.legal_cells.cell(cell_index) {
             let error = self.game_state.play_cell_error(cell_index);
             return Err(error);
@@ -290,10 +286,10 @@ impl ExactSizeIterator for Snapshots<'_> {}
 
 pub trait Agent {
     /// Request a move based on the current state of the game.
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex;
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell;
 
     /// Request a move based on the current state and play history of the game.
-    fn choose_cell_from_history(&mut self, history: &PlayoutHistory) -> GameCellIndex {
+    fn choose_cell_from_history(&mut self, history: &PlayoutHistory) -> BigCell {
         self.choose_cell_from_snapshot(&history.latest())
     }
 
@@ -332,11 +328,11 @@ pub trait Agent {
 }
 
 impl Agent for Box<dyn Agent> {
-    fn choose_cell_from_history(&mut self, history: &PlayoutHistory) -> GameCellIndex {
+    fn choose_cell_from_history(&mut self, history: &PlayoutHistory) -> BigCell {
         (**self).choose_cell_from_history(history)
     }
 
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> GameCellIndex {
+    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
         (**self).choose_cell_from_snapshot(state)
     }
 
