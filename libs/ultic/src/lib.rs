@@ -3,7 +3,7 @@
 use std::{
     error::Error,
     fmt::{self, Debug, Display, Formatter},
-    ops::{BitAnd, BitOr, BitXor, Index, Not},
+    ops::{BitAnd, BitOr, BitXor, Not},
 };
 
 pub mod playout;
@@ -45,7 +45,13 @@ impl Display for Player {
 pub struct SmallIndex(u8);
 
 impl SmallIndex {
-    // Constants, constructors and transformers.
+    // Constants, constructors, and transformers.
+
+    /// Valid small indices in order.
+    pub const ALL: [Self; 3] = [Self(0), Self(1), Self(2)];
+
+    /// Index of a small board's center row or column.
+    pub const CENTER: Self = Self(1);
 
     /// Validates a row or column number (0-2).
     pub const fn try_from_value(value: u8) -> Option<Self> {
@@ -54,17 +60,6 @@ impl SmallIndex {
         } else {
             None
         }
-    }
-
-    /// Valid small indices in order.
-    pub const ALL: [Self; 3] = [Self(0), Self(1), Self(2)];
-
-    /// Index of a small board's center row or column.
-    pub const CENTER: Self = Self(1);
-
-    /// Mirror image row or column index.
-    pub const fn opposite(self) -> Self {
-        Self(2 - self.0)
     }
 
     // Values and properties.
@@ -85,12 +80,12 @@ impl SmallIndex {
     }
 }
 
-/// Space in a small (3x3) board.
+/// Space on a small (3x3) board.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SmallCell(u8);
 
 impl SmallCell {
-    // Constants, constructors and transformers.
+    // Constants, constructors, and transformers.
 
     /// Center cell of a small board.
     pub const CENTER: Self = Self::from_row_col(SmallIndex::CENTER, SmallIndex::CENTER);
@@ -155,6 +150,16 @@ impl SmallCell {
         SmallIndex(self.0 % 3)
     }
 
+    /// Offset of this cell's bit in a [`SmallField`].
+    pub const fn offset(self) -> u8 {
+        self.0
+    }
+
+    /// Bitmask for this cell in a [`SmallField`].
+    pub const fn mask(self) -> u16 {
+        1 << self.0
+    }
+
     /// Returns [`true`] if the cell is on the outside of a small board.
     ///
     /// This includes edges and corners (all cells except the center).
@@ -178,16 +183,6 @@ impl SmallCell {
     /// Returns [`true`] if the cell is [`SmallCell::CENTER`].
     pub const fn is_center(self) -> bool {
         self.0 == Self::CENTER.0
-    }
-
-    /// Offset of this cell's bit in a [`SmallField`].
-    pub const fn offset(self) -> u8 {
-        self.0
-    }
-
-    /// Mask for this cell in a [`SmallField`].
-    pub const fn mask(self) -> u16 {
-        1 << self.0
     }
 
     // Converters.
@@ -249,7 +244,7 @@ impl SmallField {
     /// Empty field; a set with no cells.
     pub const EMPTY: Self = Self(0);
 
-    const FILLED_BITS: u16 = 0b111_111_111;
+    const FILLED_BITS: u16 = (1 << 9) - 1;
     /// Filled field; a set with all cells on a small board.
     pub const FILLED: Self = Self(Self::FILLED_BITS);
 
@@ -266,7 +261,7 @@ impl SmallField {
         Self(0b001_010_100),
     ];
 
-    /// Creates a field from its binary representation.
+    /// Interprets a 9-bit number as a field.
     ///
     /// This function only takes the lowest 9 bits.
     pub const fn from_bits(bits: u16) -> Self {
@@ -276,7 +271,7 @@ impl SmallField {
     /// Constructs a field from a matrix of true/false values representing
     /// filled/unfilled state.
     ///
-    /// Argument matrix is ordered by row then by column.
+    /// Argument matrix is indexed by row then column.
     pub const fn from_bool_matrix(set_cells: [[bool; 3]; 3]) -> Self {
         let mut bits = 0;
         let mut offset = 0;
@@ -293,7 +288,7 @@ impl SmallField {
     /// Constructs a field by checking a matrix of cell states
     /// for a target player (X or O).
     ///
-    /// Argument matrix is ordered by row then by column.
+    /// Argument matrix is indexed by row then column.
     pub const fn from_occupant_matrix(occupants: [[Option<Player>; 3]; 3], check: Player) -> Self {
         let check = check as u8;
         let mut bits = 0;
@@ -464,7 +459,7 @@ impl SmallField {
         self.0
     }
 
-    /// The number of set cells set in the field.
+    /// The number of cells set in the field.
     pub const fn len(self) -> usize {
         self.0.count_ones() as usize
     }
@@ -1370,11 +1365,14 @@ impl Display for ResultsBoard {
     }
 }
 
-/// A row or column index on the larger game board (0-8).
+/// Index of a row or column on a big (9x9) board.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct BigIndex(u8);
 
 impl BigIndex {
+    // Constants, constructors, and transformers.
+
+    /// Valid big indices inorder.
     pub const ALL: [Self; 9] = [
         BigIndex(0),
         BigIndex(1),
@@ -1387,18 +1385,23 @@ impl BigIndex {
         BigIndex(8),
     ];
 
-    pub const fn from_board_cell_indices(board_index: SmallIndex, cell_index: SmallIndex) -> Self {
-        BigIndex(board_index.0 * 3 + cell_index.0)
+    /// Derive big board index from the index of the subboard and the
+    /// index of the cell within the subboard.
+    pub const fn from_small_indices(subboard_cell: SmallIndex, subcell: SmallIndex) -> Self {
+        BigIndex(subboard_cell.0 * 3 + subcell.0)
     }
 
-    pub const fn board_index(self) -> SmallIndex {
+    /// Returns the index of the subboard of the big board.
+    pub const fn subboard(self) -> SmallIndex {
         SmallIndex(self.0 / 3)
     }
 
-    pub const fn cell_index(self) -> SmallIndex {
+    /// Returns the index of the cell within the subboard.
+    pub const fn subcell(self) -> SmallIndex {
         SmallIndex(self.0 % 3)
     }
 
+    /// Validates a row or column number (0-8).
     pub const fn try_from_value(value: u8) -> Option<Self> {
         if value < 9 {
             Some(BigIndex(value))
@@ -1407,173 +1410,139 @@ impl BigIndex {
         }
     }
 
+    // Values and properties.
+
     pub const fn value(self) -> u8 {
         self.0
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+/// Space on a big (9x9) board.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BigCell(u8);
 
 impl BigCell {
-    pub const fn from_sub_indices(sub_board_index: SmallCell, sub_cell_index: SmallCell) -> Self {
-        BigCell(sub_board_index.0 * 9 + sub_cell_index.0)
+    // Constants, constructors, and transformers.
+
+    /// Derive big board cell from the cell corresponding to the
+    /// subboard and the cell within the subboard.
+    pub const fn from_cells(subboard_cell: SmallCell, subcell: SmallCell) -> Self {
+        BigCell(subboard_cell.0 * 9 + subcell.0)
     }
 
-    pub const fn sub_board_index(self) -> SmallCell {
+    /// The cell corresponding to the subboard this cell is in.
+    pub const fn subboard(self) -> SmallCell {
         SmallCell(self.0 / 9)
     }
 
-    pub const fn sub_cell_index(self) -> SmallCell {
+    /// The cell within the subboard this cell is in.
+    pub const fn subcell(self) -> SmallCell {
         SmallCell(self.0 % 9)
     }
 
+    /// Returns the cell with the given row and column index.
     pub const fn from_row_col(row: BigIndex, col: BigIndex) -> Self {
-        let sub_board_index = SmallCell::from_row_col(row.board_index(), col.board_index());
-        let sub_cell_index = SmallCell::from_row_col(row.cell_index(), col.cell_index());
-        BigCell::from_sub_indices(sub_board_index, sub_cell_index)
+        let subboard = SmallCell::from_row_col(row.subboard(), col.subboard());
+        let subcell = SmallCell::from_row_col(row.subcell(), col.subcell());
+        BigCell::from_cells(subboard, subcell)
     }
 
+    // Values and properties.
+
+    /// Index of the cell's row.
     pub const fn row(self) -> BigIndex {
-        BigIndex(self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0)
+        BigIndex(self.subboard().row().0 * 3 + self.subcell().row().0)
     }
 
+    /// Index of the cell's column.
     pub const fn col(self) -> BigIndex {
-        BigIndex(self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0)
+        BigIndex(self.subboard().col().0 * 3 + self.subcell().col().0)
     }
 
-    pub const fn field_offset(self) -> u8 {
+    /// Offset of this cell's bit in a [`BigField`].
+    pub const fn offset(self) -> u8 {
         self.0
     }
 
-    pub(crate) const fn field_mask(self) -> u128 {
+    /// Bitmask for this cell in a [`BigField`].
+    pub const fn mask(self) -> u128 {
         1 << self.0
+    }
+
+    // Converters.
+
+    /// Returns a [`BigField`] with only the bit for this cell set.
+    pub const fn to_field(self) -> BigField {
+        BigField(self.mask())
     }
 }
 
 impl Debug for BigCell {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0;
-        let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0;
+        let row = self.subboard().row().0 * 3 + self.subcell().row().0;
+        let col = self.subboard().col().0 * 3 + self.subcell().col().0;
         write!(f, "r:{row} c:{col}")
     }
 }
 
 impl Display for BigCell {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let row = self.sub_board_index().row().0 * 3 + self.sub_cell_index().row().0 + 1;
-        let col = self.sub_board_index().col().0 * 3 + self.sub_cell_index().col().0 + 1;
+        let row = self.subboard().row().0 * 3 + self.subcell().row().0 + 1;
+        let col = self.subboard().col().0 * 3 + self.subcell().col().0 + 1;
         write!(f, "row {row} col {col}")
     }
 }
 
-/// An 81-bit field representing all of a player's occupied cells.
+/// Set of cells on a big (9x9) board.
+///
+/// A field is represented using 81 packed bits. The internal
+/// representation is 9 [`SmallField`] packed together. The
+/// least significant 9 bits are the top-left subfield. Subfields
+/// proceed by column, then by row.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BigField(u128);
 
 impl BigField {
-    pub const WIDTH: u8 = 81;
+    // Constants, constructors, and transformers.
+
+    /// Empty field; a set with no cells.
     pub const EMPTY: Self = BigField(0);
-    pub(crate) const FILLED_BITS: u128 = (1 << BigField::WIDTH) - 1;
 
-    // Maps cell fields to game cell fields, with the set cells in the cell field
-    // representing filled sub-boards on the game field.
-    const EXPANSION_TABLE: [BigField; SmallField::COUNT] = {
-        let mut table = [BigField::EMPTY; SmallField::COUNT];
-        let mut bits = 0;
-        // For all bit combinations:
-        while bits <= SmallField::FILLED_BITS {
-            let mut unexpanded_bits = bits;
-            let mut expanded_bits = 0;
-            while unexpanded_bits & SmallField::FILLED_BITS != 0 {
-                expanded_bits <<= 9;
-                if unexpanded_bits & 0b100_000_000 != 0 {
-                    expanded_bits |= SmallField::FILLED_BITS as u128;
-                }
-                unexpanded_bits <<= 1;
-            }
-            table[bits as usize] = BigField(expanded_bits);
-            bits += 1;
-        }
-        table
-    };
+    const FILLED_BITS: u128 = (1 << 81) - 1;
+    /// Filled field; a set with all cells on a big board.
+    pub const FILLED: Self = Self(Self::FILLED_BITS);
 
-    // Maps cell fields to game cell fields, with the set cells in the cell field
-    // representing set sub-cells in each sub-board on the game field.
-    const REPLICATION_TABLE: [BigField; SmallField::COUNT] = {
-        let mut table = [BigField::EMPTY; SmallField::COUNT];
-        let mut bits = 0;
-        // For all bit combinations:
-        while bits <= SmallField::FILLED_BITS as u128 {
-            let expanded_bits = bits
-                | bits << 9
-                | bits << (9 * 2)
-                | bits << (9 * 3)
-                | bits << (9 * 4)
-                | bits << (9 * 5)
-                | bits << (9 * 6)
-                | bits << (9 * 7)
-                | bits << (9 * 8);
-
-            table[bits as usize] = BigField(expanded_bits);
-            bits += 1;
-        }
-        table
-    };
-
-    pub const fn from_set_game_cell(game_cell_index: BigCell) -> Self {
-        BigField(game_cell_index.field_mask())
-    }
-
-    pub const fn from_sub_field(sub_board_index: SmallCell, sub_field: SmallField) -> Self {
-        let bits = (sub_field.bits() as u128) << (sub_board_index.0 * 9);
-        BigField(bits)
-    }
-
-    pub const fn from_filled_sub_field(sub_board_index: SmallCell) -> Self {
-        BigField::from_sub_field(sub_board_index, SmallField::FILLED)
-    }
-
-    pub const fn from_filled_sub_fields(sub_board_field: SmallField) -> Self {
-        BigField::EXPANSION_TABLE[sub_board_field.0 as usize]
-    }
-
-    pub const fn from_set_sub_cell(sub_cell_index: SmallCell) -> Self {
-        Self::from_set_sub_cells(SmallField(sub_cell_index.mask()))
-    }
-
-    pub const fn from_set_sub_cells(sub_cell_field: SmallField) -> Self {
-        Self::REPLICATION_TABLE[sub_cell_field.0 as usize]
-    }
-
-    pub const fn from_bits(bits: u128) -> Self {
-        BigField(bits & BigField::FILLED_BITS)
-    }
-
-    pub fn from_index_fn<F: Fn(SmallCell) -> SmallField>(f: F) -> BigField {
-        let mut bits = 0;
-        for offset in 0..9 {
-            bits |= (f(SmallCell(offset)).0 as u128) << (offset * 9);
-        }
-        BigField(bits)
-    }
-
-    pub fn from_field_fn<F: Fn(SmallCell, bool) -> SmallField>(
-        cell_field: SmallField,
-        f: F,
-    ) -> BigField {
-        let mut bits = 0;
-        for offset in 0..9 {
-            let index = SmallCell(offset);
-            let is_set = cell_field.is_cell_set(index);
-            bits |= (f(index, is_set).0 as u128) << (offset * 9);
-        }
-        BigField(bits)
-    }
-
-    /// Matrix of true/false values representing filled/unfilled state.
+    /// Interprets an 81-bit number as a field.
     ///
-    /// Argument matrix is a 9x9 ordered by row then by column.
+    /// This function only takes the lowest 81 bits.
+    pub const fn from_bits(bits: u128) -> Self {
+        Self(bits & Self::FILLED_BITS)
+    }
+
+    /// Returns a big field with one subfield set.
+    pub const fn with_subfield(subfield_cell: SmallCell, subfield: SmallField) -> Self {
+        let bits = (subfield.bits() as u128) << (subfield_cell.0 * 9);
+        Self(bits)
+    }
+
+    /// Returns a big field with the given subfields, indexed by row then column.
+    pub const fn from_subfield_matrix(subfields: [[SmallField; 3]; 3]) -> Self {
+        let bits = subfields[0][0].0 as u128
+            | (subfields[0][1].0 as u128) << 9
+            | (subfields[0][2].0 as u128) << (9 * 2)
+            | (subfields[1][0].0 as u128) << (9 * 3)
+            | (subfields[1][1].0 as u128) << (9 * 4)
+            | (subfields[1][2].0 as u128) << (9 * 5)
+            | (subfields[2][0].0 as u128) << (9 * 6)
+            | (subfields[2][1].0 as u128) << (9 * 7)
+            | (subfields[2][2].0 as u128) << (9 * 8);
+        Self(bits)
+    }
+
+    /// Constructs a field from a matrix of true/false values representing
+    /// filled/unfilled state.
+    ///
+    /// Argument matrix is a 9x9 indexed by row then by column.
     pub const fn from_bool_matrix(states: [[bool; 3 * 3]; 3 * 3]) -> Self {
         let mut nested = [[[[false; 3]; 3]; 3]; 3];
         let mut row = 0;
@@ -1588,65 +1557,135 @@ impl BigField {
         BigField::from_nested_bool_matrices(nested)
     }
 
-    /// Matrix of true/false values representing filled/unfilled state.
+    /// Constructs a field from a matrix of true/false values representing
+    /// filled/unfilled state.
     ///
-    /// Argument is a 3x3 matrix of sub-board 3x3 matrices, each
-    /// ordered by row then by column.
+    /// Argument is a 3x3 matrix of subboard 3x3 matrices, each
+    /// indexed by row then by column.
     pub const fn from_nested_bool_matrices(states: [[[[bool; 3]; 3]; 3]; 3]) -> Self {
         let mut bits = 0u128;
         let mut board = 0;
         while board < 9 {
-            let sub_field = SmallField::from_bool_matrix(states[board / 3][board % 3]);
-            bits |= (sub_field.bits() as u128) << (board * 9);
+            let subfield = SmallField::from_bool_matrix(states[board / 3][board % 3]);
+            bits |= (subfield.bits() as u128) << (board * 9);
             board += 1;
         }
         BigField(bits)
     }
 
-    /// Construct a field by checking a matrix of cell states
-    /// for a target cell state (usually X or O).
+    /// Constructs a field by checking a matrix of cell states
+    /// for a target player (X or O).
     ///
-    /// Argument matrix is a 9x9 ordered by row then by column.
-    pub const fn from_player_matrix(players: [[Option<Player>; 9]; 9], check: Player) -> Self {
+    /// Argument matrix is a 9x9 indexed by row then by column.
+    pub const fn from_occupant_matrix(occupants: [[Option<Player>; 9]; 9], check: Player) -> Self {
         let mut nested = [[[[None; 3]; 3]; 3]; 3];
         let mut row = 0;
         while row < 9 {
             let mut col = 0;
             while col < 9 {
-                nested[row / 3][col / 3][row % 3][col % 3] = players[row][col];
+                nested[row / 3][col / 3][row % 3][col % 3] = occupants[row][col];
                 col += 1;
             }
             row += 1;
         }
-        BigField::from_nested_player_matrices(nested, check)
+        BigField::from_nested_occupant_matrices(nested, check)
     }
 
-    /// Construct a field by checking nested matrices of cell states
-    /// for a target cell state (usually X or O).
+    /// Constructs a field by checking nested matrices of cell states
+    /// for a target player (X or O).
     ///
     /// Argument is a 3x3 matrix of sub-board 3x3 matrices, each
-    /// ordered by row then by column.
-    pub const fn from_nested_player_matrices(
-        players: [[[[Option<Player>; 3]; 3]; 3]; 3],
+    /// indexed by row then by column.
+    pub const fn from_nested_occupant_matrices(
+        occupants: [[[[Option<Player>; 3]; 3]; 3]; 3],
         check: Player,
     ) -> Self {
         let mut bits = 0u128;
         let mut board = 0;
         while board < 9 {
-            let sub_field = SmallField::from_occupant_matrix(players[board / 3][board % 3], check);
-            bits |= (sub_field.bits() as u128) << (board * 9);
+            let subfield = SmallField::from_occupant_matrix(occupants[board / 3][board % 3], check);
+            bits |= (subfield.bits() as u128) << (board * 9);
             board += 1;
         }
         BigField(bits)
     }
 
+    /// Returns a field with the set/unset cells swapped.
+    pub const fn inverse(self) -> Self {
+        Self::from_bits(!self.0)
+    }
+
+    // Values and properties.
+
+    /// The binary representation of the field.
     pub const fn bits(self) -> u128 {
         self.0
     }
 
+    /// The number of cells set in the field.
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+
+    /// Returns [`true`] if the field contains no cells.
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Returns [`true`] if all cells on a small board are present
+    /// in the set.
+    pub const fn is_filled(self) -> bool {
+        self.0 == Self::FILLED_BITS
+    }
+
+    /// Returns [`true`] if the cell is set in the field.
+    pub const fn is_cell_set(self, cell: BigCell) -> bool {
+        self.0 & cell.mask() != 0
+    }
+
+    /// Returns [`true`] if all cells in `other` are present in `self`.
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// Returns the subfield corresponding to the specified cell.
+    pub const fn subfield(self, subfield_cell: SmallCell) -> SmallField {
+        let offset = subfield_cell.0 * 9;
+        let bits = self.0 >> offset;
+        SmallField::from_bits(bits as u16)
+    }
+
+    // Mutation.
+
+    /// Changes the state of a cell in the field.
+    pub const fn set_cell(&mut self, cell: BigCell, filled: bool) {
+        if filled {
+            self.0 |= cell.mask();
+        } else {
+            self.0 &= !cell.mask();
+        }
+    }
+
+    /// Toggle the state of a cell in the field
+    /// (set changes to unset and vice versa).
+    pub const fn toggle_cell(&mut self, cell: BigCell) {
+        self.0 ^= cell.mask();
+    }
+
+    /// Overwrite subfield corresponding to the specified cell.
+    pub const fn set_subfield(&mut self, subfield_cell: SmallCell, subfield: SmallField) {
+        let offset = subfield_cell.0 * 9;
+        let subfield_mask = !((SmallField::FILLED_BITS as u128) << offset);
+        let subfield_bits = (subfield.bits() as u128) << offset;
+        self.0 &= subfield_mask;
+        self.0 |= subfield_bits;
+    }
+
+    // Converters.
+
     /// Matrix of true/false values representing filled/unfilled state.
     ///
-    /// Returned matrix is a 9x9 ordered by row then by column.
+    /// Returned matrix is a 9x9 indexed by row then by column.
     pub const fn to_bool_matrix(self) -> [[bool; 9]; 9] {
         let nested = self.to_nested_bool_matrices();
         let mut matrix = [[false; 9]; 9];
@@ -1665,7 +1704,7 @@ impl BigField {
     /// Matrix of true/false values representing filled/unfilled state.
     ///
     /// Returned matrix is a 3x3 matrix of sub-board 3x3 matrices, each
-    /// ordered by row then by column.
+    /// indexed by row then by column.
     pub const fn to_nested_bool_matrices(self) -> [[[[bool; 3]; 3]; 3]; 3] {
         let mut matrices = [[[[false; 3]; 3]; 3]; 3];
         let mut board = 0;
@@ -1677,49 +1716,9 @@ impl BigField {
         matrices
     }
 
-    pub const fn sub_field(self, sub_board_index: SmallCell) -> SmallField {
-        let offset = sub_board_index.0 * 9;
-        let bits = self.0 >> offset;
-        SmallField::from_bits(bits as u16)
-    }
+    // Misc.
 
-    pub const fn set_sub_field(&mut self, sub_board_index: SmallCell, sub_field: SmallField) {
-        let offset = sub_board_index.0 * 9;
-        let sub_field_mask = !((SmallField::FILLED_BITS as u128) << offset);
-        let sub_field_bits = (sub_field.bits() as u128) << offset;
-        self.0 &= sub_field_mask;
-        self.0 |= sub_field_bits;
-    }
-
-    pub const fn inverse(self) -> Self {
-        BigField::from_bits(!self.0)
-    }
-
-    pub const fn cell(self, cell_index: BigCell) -> bool {
-        self.0 & cell_index.field_mask() != 0
-    }
-
-    pub const fn set_cell(&mut self, cell_index: BigCell, filled: bool) {
-        if filled {
-            self.0 |= cell_index.field_mask();
-        } else {
-            self.0 &= !cell_index.field_mask();
-        }
-    }
-
-    pub const fn toggle_cell(&mut self, cell_index: BigCell) {
-        self.0 ^= cell_index.field_mask();
-    }
-
-    /// The number of cells set in the field.
-    pub const fn len(self) -> usize {
-        self.0.count_ones() as usize
-    }
-
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
-    }
-
+    /// Sample a random set cell from this field.
     #[cfg(feature = "rand")]
     pub fn random(self) -> Option<BigCell> {
         if self.0 == 0 {
@@ -1738,6 +1737,14 @@ impl BitAnd for BigField {
     }
 }
 
+impl BitAnd<BigCell> for BigField {
+    type Output = BigField;
+
+    fn bitand(self, rhs: BigCell) -> Self::Output {
+        self & rhs.to_field()
+    }
+}
+
 impl BitOr for BigField {
     type Output = BigField;
 
@@ -1746,11 +1753,27 @@ impl BitOr for BigField {
     }
 }
 
+impl BitOr<BigCell> for BigField {
+    type Output = BigField;
+
+    fn bitor(self, rhs: BigCell) -> Self::Output {
+        self | rhs.to_field()
+    }
+}
+
 impl BitXor for BigField {
     type Output = BigField;
 
     fn bitxor(self, rhs: Self) -> Self::Output {
         BigField(self.0 ^ rhs.0)
+    }
+}
+
+impl BitXor<BigCell> for BigField {
+    type Output = BigField;
+
+    fn bitxor(self, rhs: BigCell) -> Self::Output {
+        self ^ rhs.to_field()
     }
 }
 
@@ -1775,7 +1798,7 @@ impl Debug for BigField {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for offset in 0..9 {
             let sub_board_index = SmallCell(offset);
-            let sub_field = self.sub_field(sub_board_index);
+            let sub_field = self.subfield(sub_board_index);
             write!(f, "{sub_field:?}")?;
             if offset != 8 {
                 write!(f, " - ")?;
@@ -1790,7 +1813,11 @@ impl Display for BigField {
         for row in BigIndex::ALL {
             for col in BigIndex::ALL {
                 let cell_index = BigCell::from_row_col(row, col);
-                let symbol = if self.cell(cell_index) { "1" } else { "0" };
+                let symbol = if self.is_cell_set(cell_index) {
+                    "1"
+                } else {
+                    "0"
+                };
                 write!(f, "{symbol}")?;
                 if col.0 == 2 || col.0 == 5 {
                     write!(f, " ")?;
@@ -1869,8 +1896,8 @@ impl BigBoard {
     }
 
     pub const fn sub_board(&self, sub_board_index: SmallCell) -> SmallBoard {
-        let x_field = self.x_field.sub_field(sub_board_index);
-        let o_field = self.o_field.sub_field(sub_board_index);
+        let x_field = self.x_field.subfield(sub_board_index);
+        let o_field = self.o_field.subfield(sub_board_index);
         SmallBoard::from_xo_fields_unchecked(x_field, o_field)
     }
 
@@ -1884,15 +1911,15 @@ impl BigBoard {
 
     pub const fn set_sub_board(&mut self, sub_board_index: SmallCell, sub_board: SmallBoard) {
         self.x_field
-            .set_sub_field(sub_board_index, sub_board.x_cells());
+            .set_subfield(sub_board_index, sub_board.x_cells());
         self.o_field
-            .set_sub_field(sub_board_index, sub_board.o_cells());
+            .set_subfield(sub_board_index, sub_board.o_cells());
         self.update_sub_board_result(sub_board_index, sub_board);
     }
 
     pub const fn set_cell_played(&mut self, cell_index: BigCell, player: Player) {
-        let sub_board_index = cell_index.sub_board_index();
-        let sub_board_space = cell_index.sub_cell_index();
+        let sub_board_index = cell_index.subboard();
+        let sub_board_space = cell_index.subcell();
         let mut sub_board = self.sub_board(sub_board_index);
         sub_board.set_cell_occupied_by(sub_board_space, player);
         self.set_sub_board(sub_board_index, sub_board);
@@ -1904,7 +1931,7 @@ impl BigBoard {
             Player::X => self.x_field.toggle_cell(cell_index),
             Player::O => self.o_field.toggle_cell(cell_index),
         }
-        let sub_board_index = cell_index.sub_board_index();
+        let sub_board_index = cell_index.subboard();
         let sub_board = self.sub_board(sub_board_index);
         if sub_board.is_player_winner(player) {
             self.results.set_cell_played(sub_board_index, player);
@@ -1914,8 +1941,8 @@ impl BigBoard {
     }
 
     pub const fn set_cell_empty(&mut self, cell_index: BigCell) {
-        let sub_board_index = cell_index.sub_board_index();
-        let sub_board_space = cell_index.sub_cell_index();
+        let sub_board_index = cell_index.subboard();
+        let sub_board_space = cell_index.subcell();
         let mut sub_board = self.sub_board(sub_board_index);
         sub_board.clear_cell(sub_board_space);
         self.set_sub_board(sub_board_index, sub_board);
@@ -1930,7 +1957,7 @@ impl BigBoard {
     }
 
     pub const fn is_cell_occupied(self, cell_index: BigCell) -> bool {
-        self.filled_cells().cell(cell_index)
+        self.filled_cells().is_cell_set(cell_index)
     }
 
     /// Whether the cell is not occupied by either player, discounting
@@ -1942,12 +1969,11 @@ impl BigBoard {
     /// Whether the cell is open and legal to play in; that is,
     /// the sub-board is open.
     pub const fn is_cell_open(self, cell_index: BigCell) -> bool {
-        self.results.is_cell_empty(cell_index.sub_board_index())
-            && self.is_cell_unoccupied(cell_index)
+        self.results.is_cell_empty(cell_index.subboard()) && self.is_cell_unoccupied(cell_index)
     }
 
     pub const fn is_cell_occupied_by(self, cell_index: BigCell, player: Player) -> bool {
-        self.player_field(player).cell(cell_index)
+        self.player_field(player).is_cell_set(cell_index)
     }
 
     pub const fn cell_player(self, cell_index: BigCell) -> Option<Player> {
@@ -2184,7 +2210,7 @@ impl GameState {
 
     pub const fn is_cell_legal(&self, cell_index: BigCell) -> bool {
         if let Some(required_sub_board) = self.required_sub_board {
-            cell_index.sub_board_index().0 == required_sub_board.0
+            cell_index.subboard().0 == required_sub_board.0
                 && self.board.is_cell_unoccupied(cell_index)
         } else {
             self.is_cell_open(cell_index)
@@ -2224,7 +2250,7 @@ impl GameState {
     /// this function with any game cell in the field [`legal_cells`](Self::legal_cells).
     pub const fn play_cell_unchecked(&mut self, cell_index: BigCell) {
         self.board.set_cell_played_unchecked(cell_index, self.turn);
-        let next_sub_board = cell_index.sub_cell_index();
+        let next_sub_board = cell_index.subcell();
         self.required_sub_board = if self.is_sub_board_closed(next_sub_board) {
             None
         } else {
@@ -2235,7 +2261,7 @@ impl GameState {
 
     // Determine cause of illegal cell.
     pub(crate) const fn play_cell_error(&self, cell_index: BigCell) -> PlayCellError {
-        let played_sub_board = cell_index.sub_board_index();
+        let played_sub_board = cell_index.subboard();
         if let Some(required_sub_board) = self.required_sub_board
             && played_sub_board.0 != required_sub_board.0
         {
@@ -2263,14 +2289,6 @@ impl GameState {
         }
         Err(self.play_cell_error(cell_index))
     }
-
-    pub fn sub_winning(self, player: Player) -> BigField {
-        BigField::from_index_fn(|index| self.board.sub_board(index).player_winning_cells(player))
-    }
-
-    pub const fn free_play(self) -> BigField {
-        BigField::from_set_sub_cells(self.board.results.filled_field())
-    }
 }
 
 impl Default for GameState {
@@ -2295,7 +2313,7 @@ impl Display for GameState {
         for row in BigIndex::ALL {
             let is_block_start_row = row.0 == 0 || row.0 == 3 || row.0 == 6;
             let is_block_end_row = row.0 == 2 || row.0 == 5 || row.0 == 8;
-            let is_border_row = Some(row.board_index().0) == required_row;
+            let is_border_row = Some(row.subboard().0) == required_row;
 
             // Pre-block border.
             if is_block_start_row {
@@ -2309,7 +2327,7 @@ impl Display for GameState {
             for col in BigIndex::ALL {
                 let is_block_start_col = col.0 == 0 || col.0 == 3 || col.0 == 6;
                 let is_block_end_col = col.0 == 2 || col.0 == 5 || col.0 == 8;
-                let is_border_col = Some(col.board_index().0) == required_col;
+                let is_border_col = Some(col.subboard().0) == required_col;
 
                 // Pre-block border.
                 if is_block_start_col {
@@ -2321,8 +2339,8 @@ impl Display for GameState {
                 }
 
                 let cell_index = BigCell::from_row_col(row, col);
-                let sub_board_index = cell_index.sub_board_index();
-                let sub_cell_index = cell_index.sub_cell_index();
+                let sub_board_index = cell_index.subboard();
+                let sub_cell_index = cell_index.subcell();
                 let sub_board = self.board.sub_board(sub_board_index);
 
                 // If sub-board is complete, only one center symbol is drawn.

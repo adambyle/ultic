@@ -73,8 +73,8 @@ impl DefensiveAgentFields {
 
         // First pass: winning cells.
         for cell in legal_cells {
-            let sub_board_index = cell.sub_board_index();
-            let sub_cell_index = cell.sub_cell_index();
+            let sub_board_index = cell.subboard();
+            let sub_cell_index = cell.subcell();
 
             let mut sub_board = game_state.board().sub_board(sub_board_index);
             sub_board.set_cell_occupied_by(sub_cell_index, game_state.turn);

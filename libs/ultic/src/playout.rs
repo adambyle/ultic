@@ -72,7 +72,7 @@ impl PlayoutSnapshot {
     }
 
     pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if self.legal_cells.cell(cell_index) {
+        if self.legal_cells.is_cell_set(cell_index) {
             Ok(())
         } else {
             Err(self.game_state.play_cell_error(cell_index))
@@ -80,7 +80,7 @@ impl PlayoutSnapshot {
     }
 
     pub fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if !self.legal_cells.cell(cell_index) {
+        if !self.legal_cells.is_cell_set(cell_index) {
             let err = self.game_state.play_cell(cell_index).unwrap_err();
             return Err(err);
         }
@@ -180,7 +180,7 @@ impl PlayoutHistory {
     }
 
     pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if self.legal_cells.cell(cell_index) {
+        if self.legal_cells.is_cell_set(cell_index) {
             Ok(())
         } else {
             Err(self.game_state.play_cell_error(cell_index))
@@ -218,7 +218,7 @@ impl PlayoutHistory {
     }
 
     pub fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if !self.legal_cells.cell(cell_index) {
+        if !self.legal_cells.is_cell_set(cell_index) {
             let error = self.game_state.play_cell_error(cell_index);
             return Err(error);
         }
