@@ -361,9 +361,18 @@ impl SmallField {
         // For all bit combinations:
         while field_bits <= Self::FILLED_BITS {
             let field = Self(field_bits);
+
+            // Already complete fields have no completion cells.
+            if field.is_complete() {
+                table[field_bits as usize] = SmallField::EMPTY;
+                field_bits += 1;
+                continue;
+            }
+
+            // For incomplete fields, test each
+            // unoccupied cells.
             let mut completion_field = Self::EMPTY;
             let mut offset = 0;
-            // For each cell:
             while offset < 9 {
                 let cell = SmallCell(offset);
                 // Already set cells are omitted from the completion field.
@@ -388,6 +397,9 @@ impl SmallField {
 
     /// The unset cells in this field which would result
     /// in a completion if individually set.
+    ///
+    /// If this field is already complete, returns
+    /// an empty field.
     pub const fn completion_cells(self) -> Self {
         Self::COMPLETION_CELLS[self.0 as usize]
     }
@@ -532,7 +544,7 @@ impl SmallField {
     /// The function takes each set cell in the field, in order,
     /// and it returns a [`SmallField`]. That field becomes the subfield
     /// in the big field corresponding to the cell.
-    pub fn map_set_cells<F: FnMut(SmallCell) -> SmallField>(self, mut f: F) -> BigField {
+    pub fn expand_cell_fn<F: FnMut(SmallCell) -> SmallField>(self, mut f: F) -> BigField {
         let mut bits = 0;
         for cell in self {
             let small_field_bits = f(cell).0 as u128;
@@ -546,7 +558,7 @@ impl SmallField {
     /// The function takes the cell and whether the cell is set as arguments,
     /// and it returns a [`SmallField`]. That field becomes the subfield
     /// in the big field corresponding to the cell.
-    pub fn map_cell_states<F: FnMut(SmallCell, bool) -> SmallField>(self, mut f: F) -> BigField {
+    pub fn expand_state_fn<F: FnMut(SmallCell, bool) -> SmallField>(self, mut f: F) -> BigField {
         let mut bits = 0;
         for offset in 0..9 {
             let cell = SmallCell(offset);
@@ -868,33 +880,47 @@ impl SmallBoard {
     /// Returns cells which are either occupied by
     /// the given player or unoccupied (the player's potential occupancy).
     pub const fn player_potential(self, player: Player) -> SmallField {
-        let field_bits = self.player_cells(player).0 | !self.player_cells(player.other()).0;
+        let player_bits = self.player_cells(player).0;
+        let other_player_bits = self.player_cells(player.other()).0;
+        let field_bits = player_bits | !other_player_bits;
         SmallField::from_bits(field_bits)
     }
 
-    /// Returns [`true`] if the specified player has the potential
-    /// to get a completion on the board.
-    pub const fn player_can_win(self, player: Player) -> bool {
-        self.player_potential(player).is_complete()
-    }
-
-    /// Return which cells, when filled by the given player,
-    /// result in a winning game for that player.
+    /// Return which cells, when individually filled by the given player,
+    /// result in a winning board for that player.
     ///
-    /// If the board is already won by the player, all empty spaces will be treated
-    /// as a winning space.
-    ///
-    /// If the board is already won by the opponent, this function still returns the
-    /// cells which result in a completion by the specified player.
+    /// If the board is already won by a player, returns an empty field.
     pub const fn player_winning_cells(self, player: Player) -> SmallField {
+        // completion_cells returns an empty field for already complete fields,
+        // so we only need to check the other player for a win.
+        if self.is_player_winner(player.other()) {
+            return SmallField::EMPTY;
+        }
         let winning_cells = self.player_cells(player).completion_cells();
         SmallField(winning_cells.0 & !self.occupied_cells().0)
     }
 
-    /// Returns true if it is impossible for either X or O to win. The board may
+    /// Returns [`true`] if the specified player has the potential
+    /// to get a completion on the board.
+    ///
+    /// Returns [`false`] for already complete boards.
+    pub const fn player_can_win(self, player: Player) -> bool {
+        !self.winner().is_some() && self.player_potential(player).is_complete()
+    }
+
+    /// Returns [`true`] if the specified player can win the board
+    /// by playing a single cell.
+    ///
+    /// Returns [`false`] for already complete boards.
+    pub const fn player_can_immediately_win(self, player: Player) -> bool {
+        !self.player_winning_cells(player).is_empty()
+    }
+
+    /// Returns [`true`] if it is impossible for either X or O to win. The board may
     /// still be playable if there are unfilled spaces. Contrast [`is_filled`](Self::is_filled).
     pub const fn is_cat(self) -> bool {
-        !self.player_can_win(Player::X) && !self.player_can_win(Player::O)
+        !self.player_potential(Player::X).is_complete()
+            && !self.player_potential(Player::O).is_complete()
     }
 
     // Mutation.
@@ -903,6 +929,20 @@ impl SmallBoard {
     pub const fn set_cell_occupied_by(&mut self, cell: SmallCell, occupant: Player) {
         self.0 |= (cell.mask() as u32) << Self::player_field_offset(occupant);
         self.0 &= !(cell.mask() as u32) << Self::player_field_offset(occupant.other());
+    }
+
+    /// Changes the occupancy of the specified cell to X or O.
+    ///
+    /// This function requires that the specified cell was previously unoccupied.
+    /// It is useful for high-performance game simulation where a move's
+    /// legality is guaranteed.
+    ///
+    /// If the cell is already occupied:
+    ///   - In debug builds, it will panic.
+    ///   - In release builds, it will change the board state in unexpected ways.
+    const fn set_cell_unchecked(&mut self, cell: SmallCell, occupant: Player) {
+        debug_assert!(self.is_cell_unoccupied(cell));
+        self.0 ^= (cell.mask() as u32) << Self::player_field_offset(occupant);
     }
 
     /// Clears X and O from occupying the specified cell.
@@ -1281,11 +1321,28 @@ impl BigField {
         Self::from_bits(!self.0)
     }
 
+    /// Returns this field with only the specified subfield included.
+    pub const fn select_subfield(self, subfield_cell: SmallCell) -> Self {
+        let mask = (SmallField::FILLED_BITS as u128) << (subfield_cell.0 * 9);
+        Self(self.0 & mask)
+    }
+
     /// Returns this field with only the subfields set whose corresponding
     /// subfield cells are set in the mask.
     pub const fn mask_subfields(self, subfield_mask: SmallField) -> Self {
         let bits = self.0 & subfield_mask.expand().0;
         Self(bits)
+    }
+
+    /// Returns a new field with a transformation function
+    /// applied to each subfield.
+    pub fn map_subfields<F: FnMut(SmallField) -> SmallField>(self, mut f: F) -> Self {
+        let mut mapped_field = Self::EMPTY;
+        for subfield_cell in SmallCell::ALL {
+            let subfield = self.subfield(subfield_cell);
+            mapped_field.set_subfield(subfield_cell, f(subfield));
+        }
+        mapped_field
     }
 
     // Values and properties.
@@ -1585,10 +1642,8 @@ impl BigBoard {
     };
 
     fn compute_results(&mut self) {
-        self.subboard_winners = self.map_subboards(|sb| sb.winner());
-        let won_subboards = self.subboard_winners.occupied_cells();
-        let filled_subboards = self.filter_subboards(|sb| sb.is_filled());
-        self.filled_subboards = won_subboards | filled_subboards;
+        self.subboard_winners = self.compress_subboards(|sb| sb.winner());
+        self.filled_subboards = self.filter_subboards(|sb| sb.is_filled());
     }
 
     fn from_xo_fields_unchecked(x_field: BigField, o_field: BigField) -> Self {
@@ -1600,17 +1655,6 @@ impl BigBoard {
         };
         board.compute_results();
         board
-    }
-
-    fn from_player_fields_unchecked(
-        player_1: Player,
-        field_1: BigField,
-        field_2: BigField,
-    ) -> Self {
-        match player_1 {
-            Player::X => Self::from_xo_fields_unchecked(field_1, field_2),
-            Player::O => Self::from_xo_fields_unchecked(field_2, field_1),
-        }
     }
 
     /// Creates a board from the X and O cells.
@@ -1698,7 +1742,11 @@ impl BigBoard {
         BigField(bits)
     }
 
-    /// Returns a [`BigField`] of cells not occupied by either player.
+    /// Returns a [`BigField`] of cells not occupied by either player. A more useful
+    /// field is [`playable_cells`](Self::playable_cells).
+    ///
+    /// Subboards which have reached a result may have unoccupied cells.
+    /// These cells are not playable.
     pub const fn unoccupied_cells(self) -> BigField {
         self.occupied_cells().inverse()
     }
@@ -1731,7 +1779,7 @@ impl BigBoard {
 
     /// Returns [`true`] if no cell is occupied.
     pub const fn is_empty(self) -> bool {
-        self.occupied_cells().is_empty()
+        self.x_field.is_empty() && self.o_field.is_empty()
     }
 
     /// Returns [`true`] if every cell is occupied.
@@ -1747,27 +1795,193 @@ impl BigBoard {
         SmallBoard::from_xo_fields_unchecked(x_field, o_field)
     }
 
-    // Mutation.
-
-    // Re-evaluate winner/filled state when a player is added to a cell.
-    const fn check_subboard_add(&mut self, subboard_cell: SmallCell) {
-        let subboard = self.subboard(subboard_cell);
-
-        // We can make assumptions that this subboard previously had
-        // no winner and was previously unfilled, because we're
-        // filling a cell, not emptying it.
-        if let Some(winner) = subboard.winner() {
-            self.subboard_winners
-                .set_cell_occupied_by(subboard_cell, winner);
-            self.filled_subboards.toggle_cell(subboard_cell);
-        } else if subboard.is_filled() {
-            self.filled_subboards.toggle_cell(subboard_cell);
-        }
+    /// Returns the cells corresponding to subboards
+    /// which are playable because they have unoccupied cells
+    /// and a result has not been reached.
+    pub const fn open_subboards(self) -> SmallField {
+        self.closed_subboards().inverse()
     }
 
-    // Re-evaluate winner/filled state when a player is added to
-    // or removed from a cell.
-    const fn check_subboard_add_remove(&mut self, subboard_cell: SmallCell) {
+    /// Returns [`true`] if the subboard corresponding to
+    /// the specified cell is playable because it has unoccupied
+    /// cells and a result has not been reached.
+    pub const fn is_subboard_open(self, subboard_cell: SmallCell) -> bool {
+        !self.is_subboard_closed(subboard_cell)
+    }
+
+    /// Returns the cells corresponding to subboards
+    /// which are not playable because they are completely occupied
+    /// or a result has been reached.
+    pub const fn closed_subboards(self) -> SmallField {
+        let bits = self.filled_subboards.0 | self.subboard_winners.occupied_cells().0;
+        SmallField(bits)
+    }
+
+    /// Returns [`true`] if the subboard corresponding to
+    /// the specified cell is not playable because it is completely occupied
+    /// or a result has been reached.
+    pub const fn is_subboard_closed(self, subboard_cell: SmallCell) -> bool {
+        self.is_subboard_filled(subboard_cell)
+            || self.subboard_winners.is_cell_occupied(subboard_cell)
+    }
+
+    /// Returns the cells corresponding to subboards
+    /// which are *completely filled*. A more useful
+    /// field is [`closed_subboards`](Self::closed_subboards).
+    pub const fn filled_subboards(self) -> SmallField {
+        self.filled_subboards
+    }
+
+    /// Returns [`true`] if the subboard corresponding to
+    /// the specified cell is *completely filled*. A more useful
+    /// function is [`is_subboard_closed`](Self::is_subboard_closed).
+    pub const fn is_subboard_filled(self, subboard_cell: SmallCell) -> bool {
+        self.filled_subboards.is_cell_set(subboard_cell)
+    }
+
+    /// Returns the winners of the subboards structured
+    /// as a [`SmallBoard`]. Cells in the small board
+    /// correspond to subboards.
+    ///
+    /// Filled subboards correspond to empty cells
+    /// in the returned board, and so are indistinguishable
+    /// from open boards. See [`filled_subboards`]
+    /// for the missing information.
+    pub const fn subboard_winners(self) -> SmallBoard {
+        self.subboard_winners
+    }
+
+    /// Returns the cells which it is legal for players
+    /// to play in.
+    ///
+    /// These are the unoccupied cells in [open subboards](Self::open_subboards).
+    pub const fn playable_cells(self) -> BigField {
+        self.unoccupied_cells()
+            .mask_subfields(self.open_subboards())
+    }
+
+    /// Returns [`true`] if the specified player has a win
+    /// on the board.
+    pub const fn is_player_winner(self, player: Player) -> bool {
+        self.subboard_winners.is_player_winner(player)
+    }
+
+    /// If any player has a win on the board, returns
+    /// the winning player. X is checked first. Returns [`None`] otherwise.
+    pub const fn winner(self) -> Option<Player> {
+        self.subboard_winners.winner()
+    }
+
+    /// Returns the cells corresponding to incomplete subboards
+    /// which the specified player is capable of winning
+    /// (see [`SmallBoard::player_can_win`]).
+    pub fn player_winnable_subboards(self, player: Player) -> SmallField {
+        self.filter_subboards(|sb| sb.player_can_win(player))
+    }
+
+    /// Returns subboards which are either won by the given
+    /// player or the player is capable of winning.
+    pub fn player_subboard_potential(self, player: Player) -> SmallField {
+        self.subboard_winners.player_cells(player) | self.player_winnable_subboards(player)
+    }
+
+    /// Returns the cells corresponding to incomplete subboards
+    /// which the specified player is capable of winning by playing
+    /// a single cell (see [`SmallBoard::player_can_immediately_win`]).
+    pub fn player_immediately_winnable_subboards(self, player: Player) -> SmallField {
+        self.filter_subboards(|sb| sb.player_can_immediately_win(player))
+    }
+
+    /// Returns which subboards, when won by the given player,
+    /// result in a winning game for that player. Includes only
+    /// subboards the player can actually win.
+    pub fn player_winning_subboards(self, player: Player) -> SmallField {
+        // Subboards: if won, win the game.
+        let winning_subboards = self
+            .subboard_winners
+            .player_cells(player)
+            .completion_cells();
+        // Subboards: can win.
+        let winnable_subboards = self.player_winnable_subboards(player);
+        winning_subboards & winnable_subboards
+    }
+
+    /// Returns which cells on the board, when played,
+    /// win their respective subboard for the given player.
+    pub fn player_subboard_winning_cells(self, player: Player) -> BigField {
+        self.map_subboards_to_fields(|sb| sb.player_winning_cells(player))
+    }
+
+    /// Returns which cells on the board, when player,
+    /// immediately win the game for the given player.
+    pub fn player_winning_cells(self, player: Player) -> BigField {
+        self.player_subboard_winning_cells(player)
+            .mask_subfields(self.player_winning_subboards(player))
+    }
+
+    /// Returns [`true`] if the specified player has the potential
+    /// to win.
+    pub fn player_can_win(self, player: Player) -> bool {
+        self.player_subboard_potential(player).is_complete()
+    }
+
+    /// Returns [`true`] if the specified player has the potential
+    /// to win by playing a single cell.
+    pub fn player_can_immediately_win(self, player: Player) -> bool {
+        !self.player_winning_cells(player).is_empty()
+    }
+
+    /// Returns [`true`] if it is impossible for either X or O to win.
+    pub fn is_cat(self) -> bool {
+        !self.player_can_win(Player::X) && !self.player_can_win(Player::O)
+    }
+
+    /// Returns the (playable cells)[Self::playable_cells] which,
+    /// when played, direct the opposing player to play in
+    /// any of the specified subboards.
+    pub fn directing_cells(self, subboards: SmallField) -> BigField {
+        self.playable_cells() & subboards.replicate()
+    }
+
+    // Strategic fields. TODO move to GameState
+
+    /// Returns the cells which, when played, direct the opposing
+    /// player (specified as `player`) to play in a subboard
+    /// which they can win.
+    pub fn player_subboard_win_directing_cells(self, player: Player) -> BigField {
+        self.directing_cells(self.player_immediately_winnable_subboards(player))
+    }
+
+    /// Returns the cells which, when played, direct the opposing
+    /// player (specified as `player`) to play in a subboard
+    /// which they have the potential to eventually win.
+    pub fn player_winnable_subboard_directing_cells(self, player: Player) -> BigField {
+        self.directing_cells(self.player_winnable_subboards(player))
+    }
+
+    /// Returns the cells which, when played, direct the opposing
+    /// player (specified as `player`) to a subboard which can be
+    /// potentially won by that player and, if won, would win them
+    /// the overall game.
+    pub fn player_winning_subboards_directing_cells(self, player: Player) -> BigField {
+        self.directing_cells(self.player_winning_subboards(player))
+    }
+
+    /// Returns the cells which, when played, direct the opposing
+    /// player (specified as `player`) to a subboard which can be
+    /// won by that player immediately, winning the
+    /// overall game.
+    pub fn player_win_directing_cells(self, player: Player) -> BigField {
+        let immediately_winning = self.player_winning_subboards(player)
+            & self.player_immediately_winnable_subboards(player);
+        self.directing_cells(immediately_winning)
+    }
+
+    // Mutation.
+
+    // Re-evaluate winner/filled state when a cell
+    // is changed.
+    const fn check_subboard(&mut self, subboard_cell: SmallCell) {
         let subboard = self.subboard(subboard_cell);
 
         // We cannot assume that the subboard previously had no
@@ -1775,7 +1989,7 @@ impl BigBoard {
         let winner = subboard.winner();
         self.subboard_winners
             .set_cell_occupant(subboard_cell, winner);
-        let is_filled = winner.is_some() || subboard.is_filled();
+        let is_filled = subboard.is_filled();
         self.filled_subboards.set_cell(subboard_cell, is_filled);
     }
 
@@ -1791,14 +2005,40 @@ impl BigBoard {
                 self.x_field.set_cell(cell, false);
             }
         }
-        self.check_subboard_add(cell.subboard());
+        self.check_subboard(cell.subboard());
+    }
+
+    /// Changes the occupancy of the specified cell to X or O.
+    ///
+    /// This function requires that the specified cell was previously unoccupied.
+    /// It is useful for high-performance game simulation where a move's
+    /// legality is guaranteed.
+    ///
+    /// If the cell is already occupied:
+    ///   - In debug builds, it will panic.
+    ///   - In release builds, it will change the board state in unexpected ways.
+    pub const fn set_cell_unchecked(&mut self, cell: BigCell, occupant: Player) {
+        debug_assert!(self.is_cell_unoccupied(cell));
+        match occupant {
+            Player::X => self.x_field.toggle_cell(cell),
+            Player::O => self.o_field.toggle_cell(cell),
+        }
+        let subboard_cell = cell.subboard();
+        let subboard = self.subboard(subboard_cell);
+        if subboard.is_filled() {
+            self.filled_subboards.toggle_cell(subboard_cell);
+        }
+        if subboard.is_player_winner(occupant) {
+            self.subboard_winners
+                .set_cell_unchecked(subboard_cell, occupant);
+        }
     }
 
     /// Clears X and O from occupying the specified cell.
     pub const fn clear_cell(&mut self, cell: BigCell) {
         self.x_field.set_cell(cell, false);
         self.o_field.set_cell(cell, false);
-        self.check_subboard_add_remove(cell.subboard());
+        self.check_subboard(cell.subboard());
     }
 
     /// Changes the occupancy of the specified cell to X, O, or [`None`].
@@ -1827,77 +2067,19 @@ impl BigBoard {
         self.compute_results();
     }
 
-    /// Overwrites subboard corresponding to the specified cell, adjusting results as appropriate.
+    /// Overwrites the subboard corresponding to the specified cell,
+    /// adjusting results as appropriate.
     pub const fn set_subboard(&mut self, subboard_cell: SmallCell, subboard: SmallBoard) {
         self.x_field.set_subfield(subboard_cell, subboard.x_cells());
         self.o_field.set_subfield(subboard_cell, subboard.o_cells());
-        self.check_subboard_add_remove(subboard_cell);
+        self.check_subboard(subboard_cell);
     }
 
-    /// Empties subboard corresponding to the specified cell, adjusting results as appropriate.
+    /// Empties the subboard corresponding to the specified cell,
+    /// adjusting results as appropriate.
     pub const fn clear_subboard(&mut self, subboard_cell: SmallCell) {
         self.x_field.clear_subfield(subboard_cell);
         self.o_field.clear_subfield(subboard_cell);
-    }
-
-    /// Artificially marks a subboard as unplayable, as if the subboard was filled
-    /// or a result was reached there. The subboard's contents are unchanged.
-    ///
-    /// # Reversion
-    ///
-    /// This artificial blockage may reverted through self correction when any
-    /// mutation operation occurs in this subboard which has the possibility to empty a cell.
-    ///
-    /// More specifically, [`clear_cell`](Self::clear_cell),
-    /// and [`set_cell_occupant`](Self::set_cell_occupant) recheck
-    /// respective subboards, and [`set_player_cells`](Self::set_player_cells)
-    /// rechecks the entire board.
-    ///
-    /// See also [`revert_subboard_override`](Self::revert_subboard_override)
-    /// and [`revert_overrides`](Self::revert_overrides).
-    pub const fn override_block_subboard(&mut self, subboard_cell: SmallCell) {
-        self.filled_subboards.set_cell(subboard_cell, true);
-    }
-
-    /// Artificially overrides a subboard's result (X win, O win, or cat),
-    /// as if that result was reached there. The subboard's contents are unchanged.
-    ///
-    /// # Reversion
-    ///
-    /// This artificial blockage may reverted through self correction when any
-    /// mutation operation occurs in this subboard which has the possibility to empty a cell.
-    ///
-    /// More specifically, [`clear_cell`](Self::clear_cell),
-    /// and [`set_cell_occupant`](Self::set_cell_occupant) recheck
-    /// respective subboards, and [`set_player_cells`](Self::set_player_cells)
-    /// rechecks the entire board.
-    ///
-    /// See also [`revert_subboard_override`](Self::revert_subboard_override)
-    /// and [`revert_overrides`](Self::revert_overrides).
-    pub const fn override_subboard_winner(
-        &mut self,
-        subboard_cell: SmallCell,
-        winner: Option<Player>,
-    ) {
-        self.override_block_subboard(subboard_cell);
-        self.subboard_winners
-            .set_cell_occupant(subboard_cell, winner);
-    }
-
-    /// Reverts subboard overrides by rechecking the result of the subboard.
-    ///
-    /// Undoes [`override_block_subboard`](Self::override_block_subboard) and
-    /// [`override_subboard_winner`](Self::override_subboard_winner).
-    pub const fn revert_subboard_override(&mut self, subboard_cell: SmallCell) {
-        self.check_subboard_add_remove(subboard_cell);
-    }
-
-    /// Reverts all overrides by rechecking the results of each subboard.
-    ///
-    /// Undoes [`override_block_subboard`](Self::override_block_subboard) and
-    /// [`override_subboard_winner`](Self::override_subboard_winner).
-    pub fn revert_overrides(&mut self) {
-        self.compute_results();
     }
 
     // Converters.
@@ -1950,15 +2132,29 @@ impl BigBoard {
 
     /// Transforms each subboard, returning a single occupant
     /// (X, O, or [`None`]) for each subboard in a [`SmallBoard`].
-    pub fn map_subboards<F: FnMut(SmallBoard) -> Option<Player>>(self, mut f: F) -> SmallBoard {
-        let mut mapped_board = SmallBoard::EMPTY;
+    pub fn compress_subboards<F: FnMut(SmallBoard) -> Option<Player>>(
+        self,
+        mut f: F,
+    ) -> SmallBoard {
+        let mut compressed_board = SmallBoard::EMPTY;
         for offset in 0..9 {
             let subboard_cell = SmallCell(offset);
             let subboard = self.subboard(subboard_cell);
             let occupant = f(subboard);
-            mapped_board.set_cell_occupant(subboard_cell, occupant);
+            compressed_board.set_cell_occupant(subboard_cell, occupant);
         }
-        mapped_board
+        compressed_board
+    }
+
+    /// Returns a [`BigField`] where a function is applied to each subboard
+    /// that returns a [`SmallField`].
+    pub fn map_subboards_to_fields<F: FnMut(SmallBoard) -> SmallField>(self, mut f: F) -> BigField {
+        let mut mapped_field = BigField::EMPTY;
+        for subboard_cell in SmallCell::ALL {
+            let subboard = self.subboard(subboard_cell);
+            mapped_field.set_subfield(subboard_cell, f(subboard));
+        }
+        mapped_field
     }
 }
 
@@ -1971,9 +2167,9 @@ impl Default for BigBoard {
 impl Debug for BigBoard {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for offset in 0..9 {
-            let sub_board_index = SmallCell(offset);
-            let sub_board = self.sub_board(sub_board_index);
-            write!(f, "{sub_board:?}")?;
+            let subboard_cell = SmallCell(offset);
+            let subboard = self.subboard(subboard_cell);
+            write!(f, "{subboard:?}")?;
             if offset != 8 {
                 write!(f, " - ")?;
             }
@@ -1986,8 +2182,8 @@ impl Display for BigBoard {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for row in BigIndex::ALL {
             for col in BigIndex::ALL {
-                let cell_index = BigCell::from_row_col(row, col);
-                match self.cell_player(cell_index) {
+                let cell = BigCell::from_row_col(row, col);
+                match self.cell_occupant(cell) {
                     Some(player) => write!(f, "{player}"),
                     None => write!(f, "."),
                 }?;
@@ -2004,29 +2200,19 @@ impl Display for BigBoard {
     }
 }
 
-/// Error returned when a player is required to play in
-/// a filled sub-board.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SubboardClosedError(pub SmallCell);
-
-impl Display for SubboardClosedError {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "sub-board {:?} is filled and cannot be played in",
-            self.0
-        )
-    }
-}
-
-impl Error for SubboardClosedError {}
-
+/// Error for a player attempting to play in a cell.
 #[derive(Clone, Copy, Debug)]
 pub enum PlayCellError {
+    /// The specified cell is already occupied.
     Occupied(BigCell),
-    Filled(SmallCell),
+    /// The subboard that the cell is in is closed.
+    /// It is either won or filled.
+    Closed(SmallCell),
+    /// The incorrect subboard was played.
     Subboard {
+        /// The cell corresponding to the played subboard.
         played: SmallCell,
+        /// The cell corresponding to the required subboard.
         required: SmallCell,
     },
 }
@@ -2035,7 +2221,7 @@ impl Display for PlayCellError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             PlayCellError::Occupied(index) => write!(f, "cell {index:?} is occupied"),
-            PlayCellError::Filled(index) => write!(f, "sub-board {index:?} is complete"),
+            PlayCellError::Closed(index) => write!(f, "sub-board {index:?} is complete"),
             PlayCellError::Subboard { played, required } => {
                 write!(f, "must play in sub-board {required:?}, not {played:?}")
             }
@@ -2049,123 +2235,76 @@ impl Error for PlayCellError {}
 pub struct GameState {
     board: BigBoard,
     pub turn: Player,
-    required_sub_board: Option<SmallCell>,
+    required_subboard: Option<SmallCell>,
 }
 
 impl GameState {
-    pub const fn new() -> Self {
-        GameState {
-            board: BigBoard::new(),
-            turn: Player::X,
-            required_sub_board: None,
-        }
-    }
+    // Constants, constructors, and transformers.
 
-    pub const fn next_turn(&mut self) {
-        self.turn = self.turn.other()
-    }
+    pub const START: Self = Self {
+        board: BigBoard::EMPTY,
+        turn: Player::X,
+        required_subboard: None,
+    };
+
+    // TODO new with state.
+
+    // Values and properties.
 
     pub const fn board(&self) -> &BigBoard {
         &self.board
     }
 
-    pub const fn is_sub_board_open(&self, sub_board_index: SmallCell) -> bool {
-        self.board.subboard_winners.is_cell_empty(sub_board_index)
-    }
-
-    pub const fn is_sub_board_closed(&self, sub_board_index: SmallCell) -> bool {
-        self.board.subboard_winners.is_cell_filled(sub_board_index)
-    }
-
-    pub const fn is_sub_board_cat(&self, sub_board_index: SmallCell) -> bool {
-        self.board.subboard_winners.is_cell_blocked(sub_board_index)
-    }
-
-    pub const fn closed_sub_boards(&self) -> SmallField {
-        self.board.subboard_winners.filled_field()
-    }
-
-    pub const fn open_sub_boards(&self) -> SmallField {
-        self.closed_sub_boards().inverse()
-    }
-
-    pub const fn is_winner(&self, player: Player) -> bool {
-        self.board.subboard_winners.is_winner(player)
+    pub const fn required_subboard(&self) -> Option<SmallCell> {
+        self.required_subboard
     }
 
     pub const fn winner(&self) -> Option<Player> {
-        self.board.subboard_winners.winner()
+        self.board.winner()
     }
 
-    pub const fn is_cat(&self) -> bool {
-        self.board.subboard_winners.is_cat()
+    pub fn is_cat(&self) -> bool {
+        self.board.is_cat()
     }
 
-    pub const fn player_can_win(self, player: Player) -> bool {
-        self.board.subboard_winners.player_can_win(player)
-    }
-
-    pub const fn is_game_over(&self) -> bool {
+    pub fn is_game_over(&self) -> bool {
         self.winner().is_some() || self.is_cat()
     }
 
-    /// Overwrite the game board for this game state.
-    ///
-    /// Doing so may change `required_sub_board` to [`None`] if the
-    /// sub-board in question is filled.
-    pub const fn set_board(&mut self, board: BigBoard) {
-        self.board = board;
-
-        let Some(sub_board_index) = self.required_sub_board else {
-            // No adjustment needed.
-            return;
-        };
-        if self.is_sub_board_closed(sub_board_index) {
-            self.required_sub_board = None;
-        }
-    }
-
-    /// The sub-board the current player must play in.
-    /// If [`None`], they may choose.
-    pub const fn required_sub_board(&self) -> Option<SmallCell> {
-        self.required_sub_board
-    }
-
-    // TODO improve other Results to have Error types.
-
-    /// Change which sub-board the current player must play in.
-    ///
-    /// # Errors
-    ///
-    /// It is an error to require a player to play in a filled sub-board.
-    pub const fn set_required_sub_board(
-        &mut self,
-        sub_board_index: Option<SmallCell>,
-    ) -> Result<(), SubboardClosedError> {
-        if let Some(sub_board_index) = sub_board_index
-            && self.is_sub_board_closed(sub_board_index)
-        {
-            return Err(SubboardClosedError(sub_board_index));
-        }
-
-        self.required_sub_board = sub_board_index;
-        Ok(())
-    }
-
-    pub const fn cell_player(&self, cell_index: BigCell) -> Option<Player> {
-        self.board.cell_player(cell_index)
-    }
-
-    pub const fn is_cell_open(&self, cell_index: BigCell) -> bool {
-        self.board.is_cell_open(cell_index)
-    }
-
-    pub const fn is_cell_legal(&self, cell_index: BigCell) -> bool {
-        if let Some(required_sub_board) = self.required_sub_board {
-            cell_index.subboard().0 == required_sub_board.0
-                && self.board.is_cell_unoccupied(cell_index)
+    pub const fn legal_cells(&self) -> BigField {
+        let playable = self.board.playable_cells();
+        if let Some(subboard) = self.required_subboard {
+            playable.select_subfield(subboard)
         } else {
-            self.is_cell_open(cell_index)
+            playable
+        }
+    }
+
+    pub const fn is_cell_legal(&self, cell: BigCell) -> bool {
+        if self.board.is_cell_occupied(cell) {
+            return false;
+        }
+        if let Some(subboard) = self.required_subboard {
+            cell.subboard().0 == subboard.0
+        } else {
+            true
+        }
+    }
+
+    /// Determines cause of illegal cell.
+    const fn play_cell_error(&self, cell: BigCell) -> PlayCellError {
+        let played_subboard = cell.subboard();
+        if let Some(required_subboard) = self.required_subboard
+            && played_subboard.0 != required_subboard.0
+        {
+            PlayCellError::Subboard {
+                played: played_subboard,
+                required: required_subboard,
+            }
+        } else if self.board.is_subboard_closed(played_subboard) {
+            PlayCellError::Closed(played_subboard)
+        } else {
+            PlayCellError::Occupied(cell)
         }
     }
 
@@ -2177,55 +2316,28 @@ impl GameState {
         }
     }
 
-    /// Returns a field of all playable cells, assuming the player may play anywhere.
-    /// That is, this returns all open cells in open sub-boards.
-    pub const fn open_cells(&self) -> BigField {
-        self.board.open_cells()
+    // Mutation.
+
+    pub const fn next_turn(&mut self) {
+        self.turn = self.turn.other()
     }
 
-    /// Returns a field of all legally playable cells, based on the required sub-board.
-    pub const fn legal_cells(&self) -> BigField {
-        let Some(required_sub_board) = self.required_sub_board else {
-            return self.open_cells();
-        };
-
-        let sub_board = self.board.sub_board(required_sub_board);
-        let open_cells_bits = sub_board.occupied_cells().inverse().0 as u128;
-
-        BigField(open_cells_bits << (required_sub_board.0 * 9))
-    }
-
-    /// Fills a cell on the game board. Automatically adjust the next required sub-board
-    /// and advances the turn.
+    /// Fills a cell on the game board. Automatically adjust
+    /// the next required sub-board and advances the turn.
     ///
-    /// Assumes the specified cell is empty and the sub-board is open. It is safe to call
-    /// this function with any game cell in the field [`legal_cells`](Self::legal_cells).
-    pub const fn play_cell_unchecked(&mut self, cell_index: BigCell) {
-        self.board.set_cell_played_unchecked(cell_index, self.turn);
-        let next_sub_board = cell_index.subcell();
-        self.required_sub_board = if self.is_sub_board_closed(next_sub_board) {
-            None
+    /// If the cell is illegal:
+    ///   - In debug builds, it will panic.
+    ///   - In release builds, it will change the game state in unexpected ways.
+    pub const fn play_cell_unchecked(&mut self, cell: BigCell) {
+        debug_assert!(self.is_cell_legal(cell));
+        self.board.set_cell_unchecked(cell, self.turn);
+        let next_subboard = cell.subcell();
+        self.required_subboard = if self.board.is_subboard_open(next_subboard) {
+            Some(next_subboard)
         } else {
-            Some(next_sub_board)
+            None
         };
         self.next_turn();
-    }
-
-    // Determine cause of illegal cell.
-    pub(crate) const fn play_cell_error(&self, cell_index: BigCell) -> PlayCellError {
-        let played_sub_board = cell_index.subboard();
-        if let Some(required_sub_board) = self.required_sub_board
-            && played_sub_board.0 != required_sub_board.0
-        {
-            PlayCellError::Subboard {
-                played: played_sub_board,
-                required: required_sub_board,
-            }
-        } else if self.board.subboard_winners.is_cell_filled(played_sub_board) {
-            PlayCellError::Filled(played_sub_board)
-        } else {
-            PlayCellError::Occupied(cell_index)
-        }
     }
 
     /// Fills a cell on the game board. Automatically adjust the next required sub-board.
@@ -2245,14 +2357,14 @@ impl GameState {
 
 impl Default for GameState {
     fn default() -> Self {
-        Self::new()
+        Self::START
     }
 }
 
 impl Display for GameState {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let required_row = self.required_sub_board.map(|sb| sb.row().0);
-        let required_col = self.required_sub_board.map(|sb| sb.col().0);
+        let required_row = self.required_subboard.map(|sb| sb.row().0);
+        let required_col = self.required_subboard.map(|sb| sb.col().0);
 
         let horizontal_border = match required_col {
             /*         " . . .  . . .  . . . "*/
@@ -2290,28 +2402,28 @@ impl Display for GameState {
                     }
                 }
 
-                let cell_index = BigCell::from_row_col(row, col);
-                let sub_board_index = cell_index.subboard();
-                let sub_cell_index = cell_index.subcell();
-                let sub_board = self.board.sub_board(sub_board_index);
+                let cell = BigCell::from_row_col(row, col);
+                let subboard_cell = cell.subboard();
+                let subcell = cell.subcell();
+                let subboard = self.board.subboard(subboard_cell);
 
                 // If sub-board is complete, only one center symbol is drawn.
                 // Otherwise, draw each cell in the sub-board.
-                if let Some(winner) = sub_board.winner() {
-                    if sub_cell_index == SmallCell::CENTER {
+                if let Some(winner) = subboard.winner() {
+                    if subcell == SmallCell::CENTER {
                         write!(f, "{winner}")?;
                     } else {
                         write!(f, " ")?;
                     }
-                } else if sub_board.is_filled() {
+                } else if subboard.is_filled() {
                     // Cat game.
-                    if sub_cell_index == SmallCell::CENTER {
+                    if subcell == SmallCell::CENTER {
                         write!(f, "C")?;
                     } else {
                         write!(f, " ")?;
                     }
                 } else {
-                    if let Some(occupant) = sub_board.cell_occupant(sub_cell_index) {
+                    if let Some(occupant) = subboard.cell_occupant(subcell) {
                         write!(f, "{occupant}")?;
                     } else {
                         write!(f, ".")?;
@@ -2342,23 +2454,4 @@ impl Display for GameState {
         }
         Ok(())
     }
-}
-
-/// Useful fields for game-playing logic.
-pub struct UsefulFields {
-    /// When played, wins the game.
-    pub winning: BigField,
-    /// When played, prevents opponent from winning in the same cell.
-    pub blocking: BigField,
-    /// If played, allows opponent to immediately win.
-    pub losing: BigField,
-    /// When played, wins a sub-board.
-    pub sub_winning: BigField,
-    /// When played, prevents opponent from winning
-    /// a sub-board in the same cell.
-    pub sub_blocking: BigField,
-    /// If played, allows opponent to immediately win a sub-board.
-    pub sub_losing: BigField,
-    /// If played, lets the opponent play anywhere.
-    pub free_play: BigField,
 }

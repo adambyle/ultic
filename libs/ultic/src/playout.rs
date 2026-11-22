@@ -42,7 +42,7 @@ pub struct PlayoutSnapshot {
 
 impl PlayoutSnapshot {
     pub const fn new() -> Self {
-        let game_state = GameState::new();
+        let game_state = GameState::START;
         PlayoutSnapshot {
             turn_index: 0,
             game_state,
@@ -51,7 +51,7 @@ impl PlayoutSnapshot {
     }
 
     pub const fn with_game_state(game_state: GameState) -> Self {
-        let turn_index = game_state.board().filled_cells().len();
+        let turn_index = game_state.board().occupied_cells().len();
         PlayoutSnapshot {
             turn_index,
             game_state,
@@ -128,7 +128,7 @@ pub struct PlayoutHistory {
 
 impl PlayoutHistory {
     pub fn new() -> Self {
-        let game_state = GameState::new();
+        let game_state = GameState::START;
         PlayoutHistory {
             played_cells: Vec::with_capacity(81),
             game_state,
@@ -137,7 +137,7 @@ impl PlayoutHistory {
     }
 
     pub fn from_played_cells_unchecked(played_cells: Vec<BigCell>) -> Self {
-        let mut game_state = GameState::new();
+        let mut game_state = GameState::START;
         for cell_index in &played_cells {
             game_state.play_cell_unchecked(*cell_index);
         }
@@ -149,7 +149,7 @@ impl PlayoutHistory {
     }
 
     pub fn from_played_cells(played_cells: Vec<BigCell>) -> Result<Self, HistoryFromPlaysError> {
-        let mut game_state = GameState::new();
+        let mut game_state = GameState::START;
         for (turn_index, cell_index) in played_cells.iter().enumerate() {
             game_state
                 .play_cell(*cell_index)
@@ -244,7 +244,7 @@ impl<'a> IntoIterator for &'a PlayoutHistory {
     fn into_iter(self) -> Self::IntoIter {
         Snapshots {
             history: self,
-            game_state: GameState::new(),
+            game_state: GameState::START,
             index: 0,
         }
     }

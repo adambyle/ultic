@@ -73,20 +73,20 @@ impl DefensiveAgentFields {
 
         // First pass: winning cells.
         for cell in legal_cells {
-            let sub_board_index = cell.subboard();
-            let sub_cell_index = cell.subcell();
+            let subboard_cell = cell.subboard();
+            let subcell = cell.subcell();
 
-            let mut sub_board = game_state.board().sub_board(sub_board_index);
-            sub_board.set_cell_occupied_by(sub_cell_index, game_state.turn);
-            let is_sub_win = sub_board.is_player_winner(game_state.turn);
+            let mut subboard = game_state.board().subboard(subboard_cell);
+            subboard.set_cell_occupied_by(subcell, game_state.turn);
+            let is_sub_win = subboard.is_player_winner(game_state.turn);
             let is_benefit_opponent = 'opp: {
-                if game_state.is_sub_board_closed(sub_cell_index) {
+                if game_state.board().is_subboard_closed(subcell) {
                     // Gives opponent chance to play anywhere.
                     break 'opp true;
                 }
-                let next_sub_board = game_state.board().sub_board(sub_cell_index);
-                if next_sub_board.player_can_win(Player::X)
-                    || next_sub_board.player_can_win(Player::O)
+                let next_subboard = game_state.board().subboard(subcell);
+                if next_subboard.player_can_win(Player::X)
+                    || next_subboard.player_can_win(Player::O)
                 {
                     // Opponent can win or block.
                     break 'opp true;
