@@ -3,19 +3,25 @@
 
 use std::{error::Error, fmt::Display};
 
-use crate::{BigCell, BigField, GameState, PlayCellError, Player};
+use crate::{BigCell, BigField, Game, PlayCellError, Player};
 
 /// Built-in agents.
 pub mod agents;
 
+/// The result of a playout, including cat games,
+/// wins, and forfeits due to illegal moves.
 #[derive(Clone, Copy, Debug)]
 pub enum PlayoutOutcome {
+    /// Draw by victory impossible.
     Cat,
-    Win {
-        winner: Player,
-    },
+    /// Victory by completion.
+    Win { winner: Player },
+    /// Victory by opponent's forfeit having made
+    /// an illegal move.
     Forfeit {
         winner: Player,
+        /// The losing player made this error on their last move,
+        /// causing a forfeit.
         play_cell_error: PlayCellError,
     },
 }
@@ -33,61 +39,74 @@ impl Display for PlayoutOutcome {
     }
 }
 
+/// The state of a playout of a single game, with the history
+/// of the game state being untracked.
 #[derive(Clone, Copy, Debug)]
 pub struct PlayoutSnapshot {
     turn_index: usize,
-    game_state: GameState,
+    game: Game,
     legal_cells: BigField,
 }
 
 impl PlayoutSnapshot {
+    /// Creates a snapshot of a playout at the start of a game.
     pub const fn new() -> Self {
-        let game_state = GameState::START;
+        let game = Game::START;
         PlayoutSnapshot {
             turn_index: 0,
-            game_state,
-            legal_cells: game_state.legal_cells(),
+            game,
+            legal_cells: game.legal_cells(),
         }
     }
 
-    pub const fn with_game_state(game_state: GameState) -> Self {
-        let turn_index = game_state.board().occupied_cells().len();
+    /// Creates a snapshot of a playout with the provided game state.
+    pub const fn with_game_state(game: Game) -> Self {
+        let turn_index = game.board().occupied_cells().len();
         PlayoutSnapshot {
             turn_index,
-            game_state,
-            legal_cells: game_state.legal_cells(),
+            game,
+            legal_cells: game.legal_cells(),
         }
     }
 
+    /// Returns the number of turns that have been
+    /// completed before this one.
+    ///
+    /// X's first turn has index 0, and so on.
     pub const fn turn_index(&self) -> usize {
         self.turn_index
     }
 
-    pub const fn game_state(&self) -> &GameState {
-        &self.game_state
+    /// Returns the game state at the point of this snapshot.
+    pub const fn game_state(&self) -> &Game {
+        &self.game
     }
 
+    /// Returns the cells legally playable by the player whose turn it is.
     pub const fn legal_cells(&self) -> BigField {
         self.legal_cells
     }
 
-    pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if self.legal_cells.is_cell_set(cell_index) {
+    /// Verifies the legality of the current player making the provided move.
+    pub const fn check_cell_legal(&self, cell: BigCell) -> Result<(), PlayCellError> {
+        if self.legal_cells.is_cell_set(cell) {
             Ok(())
         } else {
-            Err(self.game_state.play_cell_error(cell_index))
+            Err(self.game.play_cell_error(cell))
         }
     }
 
-    pub fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if !self.legal_cells.is_cell_set(cell_index) {
-            let err = self.game_state.play_cell(cell_index).unwrap_err();
+    /// Advances the snapshot forward a turn by having the current player
+    /// make a move in the specified cell.
+    pub fn play_cell(&mut self, cell: BigCell) -> Result<(), PlayCellError> {
+        if !self.legal_cells.is_cell_set(cell) {
+            let err = self.game.play_cell_error(cell);
             return Err(err);
         }
 
-        self.game_state.play_cell_unchecked(cell_index);
+        self.game.play_cell_unchecked(cell);
         self.turn_index += 1;
-        self.legal_cells = self.game_state.legal_cells();
+        self.legal_cells = self.game.legal_cells();
 
         Ok(())
     }
@@ -99,11 +118,18 @@ impl Default for PlayoutSnapshot {
     }
 }
 
+/// An error that occurs reconstructing [`PlayoutHistory`] from
+/// a sequence of moves made in a game.
 #[derive(Clone, Copy, Debug)]
 pub struct HistoryFromPlaysError {
-    pub game_state: GameState,
+    /// The state of the game at the time of the error.
+    pub game_state: Game,
+    /// The number of turns played before the turn
+    /// the error occurred.
     pub turn_index: usize,
+    /// The cell illegally played.
     pub played_cell: BigCell,
+    /// The reason the move was illegal.
     pub play_error: PlayCellError,
 }
 
@@ -119,16 +145,19 @@ impl Display for HistoryFromPlaysError {
 
 impl Error for HistoryFromPlaysError {}
 
+/// The state of a playout of a single game, with
+/// the moves leading up to the current game
+/// state being tracked.
 #[derive(Clone, Debug)]
 pub struct PlayoutHistory {
     played_cells: Vec<BigCell>,
-    game_state: GameState,
+    game_state: Game,
     legal_cells: BigField,
 }
 
 impl PlayoutHistory {
     pub fn new() -> Self {
-        let game_state = GameState::START;
+        let game_state = Game::START;
         PlayoutHistory {
             played_cells: Vec::with_capacity(81),
             game_state,
@@ -137,7 +166,7 @@ impl PlayoutHistory {
     }
 
     pub fn from_played_cells_unchecked(played_cells: Vec<BigCell>) -> Self {
-        let mut game_state = GameState::START;
+        let mut game_state = Game::START;
         for cell_index in &played_cells {
             game_state.play_cell_unchecked(*cell_index);
         }
@@ -149,7 +178,7 @@ impl PlayoutHistory {
     }
 
     pub fn from_played_cells(played_cells: Vec<BigCell>) -> Result<Self, HistoryFromPlaysError> {
-        let mut game_state = GameState::START;
+        let mut game_state = Game::START;
         for (turn_index, cell_index) in played_cells.iter().enumerate() {
             game_state
                 .play_cell(*cell_index)
@@ -171,7 +200,7 @@ impl PlayoutHistory {
         self.played_cells.len()
     }
 
-    pub fn game_state(&self) -> &GameState {
+    pub fn game_state(&self) -> &Game {
         &self.game_state
     }
 
@@ -179,18 +208,18 @@ impl PlayoutHistory {
         self.legal_cells
     }
 
-    pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if self.legal_cells.is_cell_set(cell_index) {
+    pub const fn check_cell_legal(&self, cell: BigCell) -> Result<(), PlayCellError> {
+        if self.legal_cells.is_cell_set(cell) {
             Ok(())
         } else {
-            Err(self.game_state.play_cell_error(cell_index))
+            Err(self.game_state.play_cell_error(cell))
         }
     }
 
     pub fn latest(&self) -> PlayoutSnapshot {
         PlayoutSnapshot {
             turn_index: self.prior_states_len(),
-            game_state: self.game_state,
+            game: self.game_state,
             legal_cells: self.legal_cells,
         }
     }
@@ -217,14 +246,14 @@ impl PlayoutHistory {
         }
     }
 
-    pub fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if !self.legal_cells.is_cell_set(cell_index) {
-            let error = self.game_state.play_cell_error(cell_index);
+    pub fn play_cell(&mut self, cell: BigCell) -> Result<(), PlayCellError> {
+        if !self.legal_cells.is_cell_set(cell) {
+            let error = self.game_state.play_cell_error(cell);
             return Err(error);
         }
 
-        self.played_cells.push(cell_index);
-        self.game_state.play_cell_unchecked(cell_index);
+        self.played_cells.push(cell);
+        self.game_state.play_cell_unchecked(cell);
         self.legal_cells = self.game_state.legal_cells();
 
         Ok(())
@@ -244,7 +273,7 @@ impl<'a> IntoIterator for &'a PlayoutHistory {
     fn into_iter(self) -> Self::IntoIter {
         Snapshots {
             history: self,
-            game_state: GameState::START,
+            game_state: Game::START,
             index: 0,
         }
     }
@@ -252,7 +281,7 @@ impl<'a> IntoIterator for &'a PlayoutHistory {
 
 pub struct Snapshots<'a> {
     history: &'a PlayoutHistory,
-    game_state: GameState,
+    game_state: Game,
     index: usize,
 }
 
@@ -264,7 +293,7 @@ impl Iterator for Snapshots<'_> {
             return None;
         }
         let snapshot = PlayoutSnapshot {
-            game_state: self.game_state,
+            game: self.game_state,
             legal_cells: self.game_state.legal_cells(),
             turn_index: self.index,
         };
@@ -393,7 +422,7 @@ impl<'a, Ax: Agent, Ao: Agent, State> Playout<'a, Ax, Ao, State> {
 }
 
 pub trait Simulate {
-    fn game_state(&self) -> &GameState;
+    fn game_state(&self) -> &Game;
 
     /// Request a move from the agent whose turn it is
     /// and execute that move.
@@ -425,8 +454,8 @@ pub trait Simulate {
 }
 
 impl<Ax: Agent, Ao: Agent> Simulate for Playout<'_, Ax, Ao, PlayoutSnapshot> {
-    fn game_state(&self) -> &GameState {
-        &self.state.game_state
+    fn game_state(&self) -> &Game {
+        &self.state.game
     }
 
     fn advance(&mut self) -> Result<(), PlayCellError> {
@@ -459,7 +488,7 @@ impl<Ax: Agent, Ao: Agent> Simulate for Playout<'_, Ax, Ao, PlayoutSnapshot> {
 }
 
 impl<Ax: Agent, Ao: Agent> Simulate for Playout<'_, Ax, Ao, PlayoutHistory> {
-    fn game_state(&self) -> &GameState {
+    fn game_state(&self) -> &Game {
         &self.state.game_state
     }
 

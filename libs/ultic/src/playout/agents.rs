@@ -1,9 +1,13 @@
 use std::io;
 
-use crate::{BigCell, BigField, BigIndex, Player, playout::Agent};
+use crate::{BigCell, BigField, BigIndex, playout::Agent};
 
 use super::PlayoutSnapshot;
 
+/// A simple agent that takes textual representations of
+/// moves to make from the command line.
+///
+/// Useful foe human test-runs.
 pub struct StdinAgent;
 
 impl Agent for StdinAgent {
@@ -55,80 +59,31 @@ impl Agent for FirstOptionAgent {
     }
 }
 
-#[derive(Default)]
-struct DefensiveAgentFields {
-    riskless_winning: BigField,
-    riskless: BigField,
-    riskful_winning: BigField,
-    riskful: BigField,
+fn opportunistic_field(state: &PlayoutSnapshot) -> BigField {
+    let mut strategy = state.game.strategy();
+    let not_losing = !strategy.game_losing();
+    strategy
+        .game_winning()
+        .or_else(|| strategy.subboard_winning() & !strategy.subboard_losing())
+        .or_else(|| strategy.subboard_winning() & not_losing & !strategy.subboard_self_blocking())
+        .or_else(|| strategy.subboard_winning() & not_losing & !strategy.game_self_blocking())
+        .or_else(|| strategy.subboard_winning() & not_losing)
+        .or_else(|| not_losing)
+        .or_else(|| state.game.legal_cells())
 }
 
-impl DefensiveAgentFields {
-    pub fn from(state: &PlayoutSnapshot) -> Self {
-        let legal_cells = state.legal_cells();
-        let game_state = state.game_state();
+/// Agent which wins when possible.
+pub struct OpportunisticAgent;
 
-        // Candidate fields.
-        let mut fields = DefensiveAgentFields::default();
-
-        // First pass: winning cells.
-        for cell in legal_cells {
-            let subboard_cell = cell.subboard();
-            let subcell = cell.subcell();
-
-            let mut subboard = game_state.board().subboard(subboard_cell);
-            subboard.set_cell_occupied_by(subcell, game_state.turn);
-            let is_sub_win = subboard.is_player_winner(game_state.turn);
-            let is_benefit_opponent = 'opp: {
-                if game_state.board().is_subboard_closed(subcell) {
-                    // Gives opponent chance to play anywhere.
-                    break 'opp true;
-                }
-                let next_subboard = game_state.board().subboard(subcell);
-                if next_subboard.player_can_win(Player::X)
-                    || next_subboard.player_can_win(Player::O)
-                {
-                    // Opponent can win or block.
-                    break 'opp true;
-                }
-                false
-            };
-
-            if is_benefit_opponent {
-                fields.riskful.toggle_cell(cell);
-                if is_sub_win {
-                    fields.riskful_winning.toggle_cell(cell);
-                }
-            } else {
-                fields.riskless.toggle_cell(cell);
-                if is_sub_win {
-                    fields.riskless_winning.toggle_cell(cell);
-                }
-            }
-        }
-
-        fields
-    }
-}
-
-/// Agent that wins sub-boards when it can but never sends an opponent
-/// to a filled sub-board or to win or block a sub-board.
-pub struct DefensiveAgent;
-
-impl Agent for DefensiveAgent {
+impl Agent for OpportunisticAgent {
     fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
-        let fields = DefensiveAgentFields::from(state);
-
-        (fields.riskless_winning.into_iter().next())
-            .or_else(|| fields.riskless.into_iter().next())
-            .or_else(|| fields.riskful_winning.into_iter().next())
-            .or_else(|| fields.riskful.into_iter().next())
-            .unwrap()
+        let field = opportunistic_field(state);
+        field.into_iter().next().unwrap()
     }
 }
 
 #[cfg(feature = "rand")]
-pub use rand::{RandomAgent, RandomDefensiveAgent};
+pub use rand::{RandomAgent, RandomOpportunisticAgent};
 
 #[cfg(feature = "rand")]
 pub mod rand {
@@ -142,20 +97,14 @@ pub mod rand {
         }
     }
 
-    /// Agent that wins sub-boards when it can but never sends an opponent
-    /// to a filled sub-board or to win or block a sub-board. Chooses
-    /// from candidates randomly.
-    pub struct RandomDefensiveAgent;
+    /// Agent which wins when possible.
+    /// Chooses from candidates randomly.
+    pub struct RandomOpportunisticAgent;
 
-    impl Agent for RandomDefensiveAgent {
+    impl Agent for RandomOpportunisticAgent {
         fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
-            let fields = DefensiveAgentFields::from(state);
-
-            (fields.riskless_winning.random())
-                .or_else(|| fields.riskless.random())
-                .or_else(|| fields.riskful_winning.random())
-                .or_else(|| fields.riskful.random())
-                .unwrap()
+            let field = opportunistic_field(state);
+            field.random().unwrap()
         }
     }
 }
