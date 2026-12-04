@@ -139,7 +139,7 @@ fn cell_field_players_match_bits() {
     let n = None;
     for player in Player::EACH {
         let p = Some(player);
-        let o = Some(player.other());
+        let o = Some(player.opp());
 
         let cases = [
             // Corollary to bool matrices.
@@ -531,9 +531,9 @@ fn sub_board_set_field() {
             // Completely zero out other field.
             let mut sub_board =
                 SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
-            sub_board.set_player_cells(player.other(), field);
+            sub_board.set_player_cells(player.opp(), field);
             assert_eq!(sub_board.player_cells(player), SmallField::EMPTY);
-            assert_eq!(sub_board.player_cells(player.other()), field);
+            assert_eq!(sub_board.player_cells(player.opp()), field);
             assert_eq!(sub_board.occupied_cells(), field);
 
             // Zero out part of other field.
@@ -542,17 +542,17 @@ fn sub_board_set_field() {
                 SmallField::FILLED,
                 SmallField::EMPTY,
             );
-            sub_board.set_player_cells(player.other(), field);
+            sub_board.set_player_cells(player.opp(), field);
             assert_eq!(sub_board.player_cells(player), field.inverse());
-            assert_eq!(sub_board.player_cells(player.other()), field);
+            assert_eq!(sub_board.player_cells(player.opp()), field);
             assert_eq!(sub_board.occupied_cells(), SmallField::FILLED);
 
             // Complementary fields create filled sub board.
             let mut sub_board =
                 SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
-            sub_board.set_player_cells(player.other(), field.inverse());
+            sub_board.set_player_cells(player.opp(), field.inverse());
             assert_eq!(sub_board.player_cells(player), field);
-            assert_eq!(sub_board.player_cells(player.other()), field.inverse());
+            assert_eq!(sub_board.player_cells(player.opp()), field.inverse());
             assert_eq!(sub_board.occupied_cells(), SmallField::FILLED);
         }
     }

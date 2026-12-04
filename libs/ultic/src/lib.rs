@@ -26,7 +26,7 @@ impl Player {
     pub const EACH: [Self; 2] = [Self::X, Self::O];
 
     /// The opposing player.
-    pub const fn other(self) -> Self {
+    pub const fn opp(self) -> Self {
         match self {
             Self::X => Self::O,
             Self::O => Self::X,
@@ -892,7 +892,7 @@ impl SmallBoard {
     /// the given player or unoccupied (the player's potential occupancy).
     pub const fn player_potential(self, player: Player) -> SmallField {
         let player_bits = self.player_cells(player).0;
-        let other_player_bits = self.player_cells(player.other()).0;
+        let other_player_bits = self.player_cells(player.opp()).0;
         let field_bits = player_bits | !other_player_bits;
         SmallField::from_bits(field_bits)
     }
@@ -902,7 +902,7 @@ impl SmallBoard {
     ///
     /// If the board is already won by a player, returns an empty field.
     pub const fn player_winning_cells(self, player: Player) -> SmallField {
-        let opp = player.other();
+        let opp = player.opp();
         // completion_cells returns an empty field for already complete fields,
         // so we only need to check the other player for a win.
         if self.is_player_winner(opp) {
@@ -943,7 +943,7 @@ impl SmallBoard {
     /// Changes the occupancy of the specified cell to X or O.
     pub const fn set_cell_occupied_by(&mut self, cell: SmallCell, occupant: Player) {
         self.0 |= (cell.mask() as u32) << Self::player_field_offset(occupant);
-        self.0 &= !(cell.mask() as u32) << Self::player_field_offset(occupant.other());
+        self.0 &= !(cell.mask() as u32) << Self::player_field_offset(occupant.opp());
     }
 
     /// Changes the occupancy of the specified cell to X or O.
@@ -980,7 +980,7 @@ impl SmallBoard {
     /// This function overrides cells which are already occupied.
     pub const fn set_player_cells(&mut self, player: Player, occupied_cells: SmallField) {
         // Zero bits in other player's field.
-        let mut other_player_field = self.player_cells(player.other());
+        let mut other_player_field = self.player_cells(player.opp());
         other_player_field.0 &= !occupied_cells.bits();
 
         *self = Self::from_player_fields_unchecked(player, occupied_cells, other_player_field)
@@ -2346,7 +2346,7 @@ impl Game {
     // TODO more mutation in line with constructor todos.
 
     pub const fn next_turn(&mut self) {
-        self.turn = self.turn.other()
+        self.turn = self.turn.opp()
     }
 
     /// Fills a cell on the game board. Automatically adjust
@@ -2540,7 +2540,7 @@ impl StrategySansSubboard {
         // All cells from this function are legal.
         *self
             .opp_subboard_winning
-            .get_or_insert_with(|| game.board.player_subboard_winning_cells(game.turn.other()))
+            .get_or_insert_with(|| game.board.player_subboard_winning_cells(game.turn.opp()))
     }
 
     fn game_winning(&mut self, game: &Game) -> BigField {
@@ -2550,7 +2550,7 @@ impl StrategySansSubboard {
 
     fn game_blocking(&mut self, game: &Game) -> BigField {
         self.subboard_blocking(game)
-            .mask_subfields(game.board.player_winning_subboards(game.turn.other()))
+            .mask_subfields(game.board.player_winning_subboards(game.turn.opp()))
     }
 
     fn directing(&self, subboards: SmallField) -> BigField {
@@ -2563,7 +2563,7 @@ impl StrategySansSubboard {
     }
 
     fn subboard_losing(&self, game: &Game) -> BigField {
-        let opp = game.turn.other();
+        let opp = game.turn.opp();
         let losing_sends = game
             .board
             .player_subboard_winning_cells(opp)
@@ -2594,7 +2594,7 @@ impl StrategySansSubboard {
     }
 
     fn game_losing(&self, game: &Game) -> BigField {
-        let opp = game.turn.other();
+        let opp = game.turn.opp();
         let losing_sends = game
             .board
             .player_winning_cells(opp)
@@ -2656,7 +2656,7 @@ impl StrategyWithSubboard {
     fn subboard_blocking(&mut self, game: &Game) -> BigField {
         *self.opp_subboard_winning.get_or_insert_with(|| {
             // Get opponent's subboard winning cells.
-            let winning_cells = self.subboard.player_winning_cells(game.turn.other());
+            let winning_cells = self.subboard.player_winning_cells(game.turn.opp());
             // Set in big field.
             BigField::with_subfield(self.subboard_cell, winning_cells)
         })
@@ -2677,24 +2677,20 @@ impl StrategyWithSubboard {
         self.subboard_winning(game)
     }
 
-    fn game_blocking(&self, game: &Game) -> BigField {
-        // Get opponent's game-winning subboards.
-        // BigBoard::player_winning_subboards checks whether subboard
-        // is winnable, which is redundant.
-        let winning_subboards = game
-            .board
-            .subboard_winners
-            .player_cells(game.turn.other())
-            .completion_cells();
-
-        // Verify this is a winning subboard. If not, no cells in this
-        // subfield are game-winning.
-        let is_winning_subboard = winning_subboards.is_cell_set(self.subboard_cell);
-        if !is_winning_subboard {
+    fn game_blocking(&mut self, game: &Game) -> BigField {
+        let opp = game.turn.opp();
+        // Suppose this subboard is won by the opponent to
+        // determine if the board is game-winning for them.
+        let mut subboard_winners = game.board.subboard_winners;
+        subboard_winners.set_cell_occupied_by(self.subboard_cell, game.turn);
+        if !subboard_winners.is_player_winner(opp) {
+            // Subboard does not win game for opponent.
+            // No cells in this subboard are game-blocking.
             return BigField::EMPTY;
         }
 
-        self.game_blocking(game)
+        // Cells that block this subboard block the game.
+        self.subboard_blocking(game)
     }
 
     fn directing(&self, subboards: SmallField) -> BigField {
@@ -2709,85 +2705,120 @@ impl StrategyWithSubboard {
     }
 
     fn directing_closed_subboards(&mut self, game: &Game) -> BigField {
-        BigField::with_subfield(self.subboard_cell, self.closed_subboards(game))
+        let closed_subboards = self.closed_subboards(game);
+        self.directing(closed_subboards)
     }
 
-    fn subboard_losing(&self, game: &Game) -> BigField {
-        // Consider winnable subboards and closed subboards
-        // (allows opponent to play in any winnable subboard).
-        // Manual computation is more efficient.
-        let opp = game.turn.other();
-        let mut closed_subboards = SmallField::EMPTY;
-        let mut winning_subboards = SmallField::EMPTY;
+    fn iter_directing_subboards<F: FnMut(SmallBoard, SmallCell)>(
+        &mut self,
+        game: &Game,
+        closed_subboards: &mut SmallField,
+        mut f: F,
+    ) {
         game.board.foreach_subboard(|mut subboard, subboard_cell| {
-            // Skip subboard if cannot be directed.
             if self.subboard.is_cell_occupied(subboard_cell) {
                 return;
             }
             // If this is self-directing, must treat this cell
-            // as filled when determining if opponent can win.
-            let is_closed = if subboard_cell == self.subboard_cell {
+            // as filled.
+            let is_closed: bool;
+            if subboard_cell == self.subboard_cell {
                 subboard.set_cell_occupied_by(subboard_cell, game.turn);
-                subboard.is_closed()
+                is_closed = subboard.is_closed();
+                if is_closed {
+                    closed_subboards.toggle_cell(subboard_cell);
+                }
             } else {
-                game.board.is_subboard_closed(subboard_cell)
+                is_closed = closed_subboards.is_cell_set(subboard_cell);
             };
             if is_closed {
-                closed_subboards.toggle_cell(subboard_cell);
-            } else if subboard.player_can_win(opp) {
-                winning_subboards.toggle_cell(subboard_cell);
+                return;
+            }
+            f(subboard, subboard_cell);
+        });
+    }
+
+    fn subboard_losing(&mut self, game: &Game) -> BigField {
+        // Consider opponent-winnable subboards and closed subboards
+        // (allows opponent to play in any winnable subboard).
+        // Manual computation is most efficient.
+        let mut closed_subboards = self.closed_subboards(game);
+        let mut winnable_subboards = SmallField::EMPTY;
+        self.iter_directing_subboards(game, &mut closed_subboards, |subboard, subboard_cell| {
+            if subboard.player_can_immediately_win(game.turn.opp()) {
+                winnable_subboards.toggle_cell(subboard_cell);
             }
         });
-        if winning_subboards.is_empty() {
+        if winnable_subboards.is_empty() {
             return BigField::EMPTY;
         }
-        BigField::with_subfield(self.subboard_cell, closed_subboards | winning_subboards)
+        BigField::with_subfield(self.subboard_cell, closed_subboards | winnable_subboards)
     }
 
-    fn subboard_self_blocking(&self, game: &Game) -> BigField {
-        let blocking_sends = game
-            .board
-            .player_subboard_winning_cells(game.turn)
-            .filter_subfields(|sf, _| !sf.is_empty());
-        // If no subboards are winnable, no consequence
-        // to playing anywhere.
-        if blocking_sends.is_empty() {
+    fn subboard_self_blocking(&mut self, game: &Game) -> BigField {
+        // Consider self-winnable subboards and closed subboards
+        // (allows opponent to play in any winnable subboard).
+        // Manual computation is most efficient.
+        let mut closed_subboards = self.closed_subboards(game);
+        let mut winnable_subboards = SmallField::EMPTY;
+        self.iter_directing_subboards(game, &mut closed_subboards, |subboard, subboard_cell| {
+            if subboard.player_can_immediately_win(game.turn) {
+                winnable_subboards.toggle_cell(subboard_cell);
+            }
+        });
+        if winnable_subboards.is_empty() {
             return BigField::EMPTY;
         }
-        let closed_subboards = game.board.closed_subboards();
-        let losing_field = blocking_sends | closed_subboards;
-        BigField::with_subfield(self.subboard_cell, losing_field)
+        BigField::with_subfield(self.subboard_cell, closed_subboards | winnable_subboards)
     }
 
-    fn game_losing(&self, game: &Game) -> BigField {
-        let opp = game.turn.other();
-        let losing_sends = game
+    fn game_losing(&mut self, game: &Game) -> BigField {
+        let opp = game.turn.opp();
+        let winning_subboards = game
             .board
-            .player_winning_cells(opp)
-            .filter_subfields(|sf, _| !sf.is_empty());
-        // If no subboards cause a win, no consequence
-        // to playing anywhere.
-        if losing_sends.is_empty() {
+            .subboard_winners
+            .player_cells(opp)
+            .completion_cells();
+        // Consider opponent-winnable subboards and closed subboards
+        // (allows opponent to play in any winnable subboard).
+        // Manual computation is most efficient.
+        let mut closed_subboards = self.closed_subboards(game);
+        let mut winnable_subboards = SmallField::EMPTY;
+        self.iter_directing_subboards(game, &mut closed_subboards, |subboard, subboard_cell| {
+            if winning_subboards.is_cell_set(subboard_cell)
+                && subboard.player_can_immediately_win(opp)
+            {
+                winnable_subboards.toggle_cell(subboard_cell);
+            }
+        });
+        if winnable_subboards.is_empty() {
             return BigField::EMPTY;
         }
-        let closed_subboards = game.board.closed_subboards();
-        let losing_field = losing_sends | closed_subboards;
-        BigField::with_subfield(self.subboard_cell, losing_field)
+        BigField::with_subfield(self.subboard_cell, closed_subboards | winnable_subboards)
     }
 
-    fn game_self_blocking(&self, game: &Game) -> BigField {
-        let blocking_sends = game
+    fn game_self_blocking(&mut self, game: &Game) -> BigField {
+        let winning_subboards = game
             .board
-            .player_winning_cells(game.turn)
-            .filter_subfields(|sf, _| !sf.is_empty());
-        // If no subboards cause a win, no consequence
-        // to playing anywhere.
-        if blocking_sends.is_empty() {
+            .subboard_winners
+            .player_cells(game.turn)
+            .completion_cells();
+        // Consider self-winnable subboards and closed subboards
+        // (allows opponent to play in any winnable subboard).
+        // Manual computation is most efficient.
+        let mut closed_subboards = SmallField::EMPTY;
+        let mut winnable_subboards = SmallField::EMPTY;
+        self.iter_directing_subboards(game, &mut closed_subboards, |subboard, subboard_cell| {
+            if winning_subboards.is_cell_set(subboard_cell)
+                && subboard.player_can_immediately_win(game.turn)
+            {
+                winnable_subboards.toggle_cell(subboard_cell);
+            }
+        });
+        if winnable_subboards.is_empty() {
             return BigField::EMPTY;
         }
-        let closed_subboards = game.board.closed_subboards();
-        let losing_field = blocking_sends | closed_subboards;
-        BigField::with_subfield(self.subboard_cell, losing_field)
+        BigField::with_subfield(self.subboard_cell, closed_subboards | winnable_subboards)
     }
 }
 
@@ -2802,6 +2833,8 @@ enum Strategy {
 /// This struct caches certain
 /// computations to speed up decision making. For best performance,
 /// each strategic field should only be retrieved once.
+///
+/// Fields returned from strategy fields include only legal cells.s
 pub struct StrategicFields<'a> {
     game: &'a Game,
     strategy: Strategy,
