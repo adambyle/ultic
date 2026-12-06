@@ -345,7 +345,8 @@ pub trait Agent {
     ///
     /// Default behavior is to call [`complete`](Self::complete) with the final snapshot.
     ///
-    /// In a playout with history, only [`complete_with_history`] is called, but not [`complete`].
+    /// In a playout with history, only `complete_with_history` is called,
+    /// but not [`complete`](Self::complete).
     fn complete_with_history(
         &mut self,
         history: &PlayoutHistory,

@@ -1619,7 +1619,7 @@ impl Display for BigField {
     }
 }
 
-/// Iterator over the set cells of a [`GameCellField`], lowest index first.
+/// Iterator over the set cells of a [`BigField`], lowest index first.
 #[derive(Clone, Debug)]
 pub struct BigFieldIter(u128);
 
@@ -1881,7 +1881,7 @@ impl BigBoard {
     ///
     /// Filled subboards correspond to empty cells
     /// in the returned board, and so are indistinguishable
-    /// from open boards. See [`filled_subboards`]
+    /// from open boards. See [`filled_subboards`](Self::filled_subboards)
     /// for the missing information.
     pub const fn subboard_winners(self) -> SmallBoard {
         self.subboard_winners
