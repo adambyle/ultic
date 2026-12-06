@@ -1,594 +1,298 @@
-use super::*;
+mod small_field {
+    use crate::*;
 
-#[test]
-fn line_index_out_of_range() {
-    assert!(SmallIndex::try_from_value(0).is_some());
-    assert!(SmallIndex::try_from_value(2).is_some());
-    assert!(SmallIndex::try_from_value(3).is_none());
-}
-
-#[test]
-fn cell_index_offset_round_trip() {
-    for offset in 0..9 {
-        let Some(cell_index) = SmallCell::try_from_offset(offset) else {
-            panic!("Valid cell index {offset} failed");
-        };
-        assert_eq!(cell_index.offset(), offset);
-    }
-}
-
-#[test]
-fn cell_index_row_col_round_trip() {
-    for row in SmallIndex::ALL {
-        for col in SmallIndex::ALL {
-            let cell_index = SmallCell::from_row_col(row, col);
-            assert_eq!(cell_index.row(), row);
-            assert_eq!(cell_index.col(), col);
-        }
-    }
-}
-
-#[test]
-fn cell_index_row_col_match_offset() {
-    // Rows.
-    assert_eq!(SmallCell(0).row(), SmallIndex(0));
-    assert_eq!(SmallCell(1).row(), SmallIndex(0));
-    assert_eq!(SmallCell(2).row(), SmallIndex(0));
-    assert_eq!(SmallCell(3).row(), SmallIndex(1));
-    assert_eq!(SmallCell(4).row(), SmallIndex(1));
-    assert_eq!(SmallCell(5).row(), SmallIndex(1));
-    assert_eq!(SmallCell(6).row(), SmallIndex(2));
-    assert_eq!(SmallCell(7).row(), SmallIndex(2));
-    assert_eq!(SmallCell(8).row(), SmallIndex(2));
-
-    // Cols.
-    assert_eq!(SmallCell(0).col(), SmallIndex(0));
-    assert_eq!(SmallCell(1).col(), SmallIndex(1));
-    assert_eq!(SmallCell(2).col(), SmallIndex(2));
-    assert_eq!(SmallCell(3).col(), SmallIndex(0));
-    assert_eq!(SmallCell(4).col(), SmallIndex(1));
-    assert_eq!(SmallCell(5).col(), SmallIndex(2));
-    assert_eq!(SmallCell(6).col(), SmallIndex(0));
-    assert_eq!(SmallCell(7).col(), SmallIndex(1));
-    assert_eq!(SmallCell(8).col(), SmallIndex(2));
-}
-
-#[test]
-fn cell_field_bools_round_trip() {
-    for bits in 0..=SmallField::FILLED_BITS {
-        let matrix = SmallField(bits).to_bool_matrix();
-        let cell_field = SmallField::from_bool_matrix(matrix);
-        assert_eq!(cell_field, SmallField(bits));
-    }
-}
-
-#[test]
-fn cell_field_bools_match_bits() {
-    let cases = [
-        (
-            [
-                [false, false, false],
-                [false, false, false],
-                [false, false, false],
-            ],
-            0,
-        ),
-        (
-            [
-                [true, false, false],
-                [false, false, false],
-                [false, false, false],
-            ],
-            1,
-        ),
-        (
-            [
-                [false, true, false],
-                [false, false, false],
-                [false, false, false],
-            ],
-            0b10,
-        ),
-        (
-            [
-                [false, false, true],
-                [false, false, false],
-                [false, false, false],
-            ],
-            0b100,
-        ),
-        (
-            [
-                [false, false, false],
-                [false, true, false],
-                [false, false, false],
-            ],
-            0b010_000,
-        ),
-        (
-            [
-                [true, false, false],
-                [false, true, false],
-                [false, false, true],
-            ],
-            0b100_010_001,
-        ),
-        (
-            [
-                [false, true, true],
-                [false, true, false],
-                [true, false, false],
-            ],
-            0b001_010_110,
-        ),
-        (
-            [[true, true, true], [true, true, true], [true, true, true]],
-            0b111_111_111,
-        ),
+    const COMPLETE_FIELDS: [SmallField; 10] = [
+        SmallField::FILLED,
+        SmallField(0b111_111_000),
+        SmallField(0b101_010_101),
+        SmallField(0b111_010_010),
+        SmallField(0b001_001_111),
+        SmallField(0b100_110_111),
+        SmallField(0b011_011_011),
+        SmallField(0b111_000_001),
+        SmallField(0b010_111_010),
+        SmallField(0b110_010_011),
     ];
 
-    for (matrix, bits) in cases {
-        let cell_field = SmallField::from_bool_matrix(matrix);
-        assert_eq!(cell_field, SmallField(bits))
-    }
-}
-
-#[test]
-fn cell_field_players_match_bits() {
-    // Test both players.
-    let n = None;
-    for player in Player::EACH {
-        let p = Some(player);
-        let o = Some(player.opp());
-
-        let cases = [
-            // Corollary to bool matrices.
-            ([[n, n, n], [n, n, n], [n, n, n]], 0),
-            ([[p, n, n], [n, n, n], [n, n, n]], 1),
-            ([[n, p, n], [n, n, n], [n, n, n]], 0b10),
-            ([[n, n, p], [n, n, n], [n, n, n]], 0b100),
-            ([[n, n, n], [n, p, n], [n, n, n]], 0b010_000),
-            ([[p, n, n], [n, p, n], [n, n, p]], 0b100_010_001),
-            ([[n, p, p], [n, p, n], [p, n, n]], 0b001_010_110),
-            ([[p, p, p], [p, p, p], [p, p, p]], 0b111_111_111),
-            // With other players.
-            ([[p, o, p], [o, o, p], [p, o, o]], 0b001_100_101),
-            ([[n, o, p], [n, n, p], [p, o, o]], 0b001_100_100),
-            ([[o, n, o], [n, o, o], [n, o, o]], 0),
-        ];
-
-        for (matrix, bits) in cases {
-            let cell_field = SmallField::from_occupant_matrix(matrix, player);
-            assert_eq!(cell_field, SmallField(bits))
-        }
-    }
-}
-
-#[test]
-fn cell_field_inverse_high_bits_unset() {
-    for bits in 0..=SmallField::FILLED_BITS {
-        let inverse = SmallField(bits).inverse();
-        assert_eq!(inverse.bits() >> 9, 0);
-    }
-}
-
-#[test]
-fn cell_field_single_bit_offset() {
-    let cases = [
-        (0b000_000_001, 0),
-        (0b000_000_010, 1),
-        (0b000_000_100, 2),
-        (0b000_001_000, 3),
-        (0b000_010_000, 4),
-        (0b000_100_000, 5),
-        (0b001_000_000, 6),
-        (0b010_000_000, 7),
-        (0b100_000_000, 8),
+    const INCOMPLETE_FIELDS: [SmallField; 10] = [
+        SmallField::EMPTY,
+        SmallField(0b000_000_001),
+        SmallField(0b110_110_000),
+        SmallField(0b101_000_101),
+        SmallField(0b101_101_010),
+        SmallField(0b010_101_010),
+        SmallField(0b001_001_010),
+        SmallField(0b100_010_100),
+        SmallField(0b110_000_011),
+        SmallField(0b011_000_110),
     ];
 
-    for (bits, offset) in cases {
-        // Bit at offset is 1.
-        let cell_field = SmallField(bits);
-        assert!(cell_field.is_cell_set(SmallCell(offset)));
+    const T: bool = true;
+    const F: bool = false;
+    const X: Option<Player> = Some(Player::X);
+    const O: Option<Player> = Some(Player::O);
+    const N: Option<Player> = None;
 
-        // All other bits are 0.
-        for other_offset in 0..9 {
-            if other_offset == offset {
-                continue;
-            }
-            assert!(!cell_field.is_cell_set(SmallCell(other_offset)));
+    // Matrices matching SmallField::COMPLETIONS, indexed by row then column.
+    const COMPLETION_BOOLS: [[[bool; 3]; 3]; 8] = [
+        [[T, T, T], [F, F, F], [F, F, F]],
+        [[F, F, F], [T, T, T], [F, F, F]],
+        [[F, F, F], [F, F, F], [T, T, T]],
+        [[T, F, F], [T, F, F], [T, F, F]],
+        [[F, T, F], [F, T, F], [F, T, F]],
+        [[F, F, T], [F, F, T], [F, F, T]],
+        [[T, F, F], [F, T, F], [F, F, T]],
+        [[F, F, T], [F, T, F], [T, F, F]],
+    ];
+
+    // Matrices matching COMPLETE_FIELDS, indexed by row then column.
+    const COMPLETE_FIELD_BOOLS: [[[bool; 3]; 3]; 10] = [
+        [[T, T, T], [T, T, T], [T, T, T]],
+        [[F, F, F], [T, T, T], [T, T, T]],
+        [[T, F, T], [F, T, F], [T, F, T]],
+        [[F, T, F], [F, T, F], [T, T, T]],
+        [[T, T, T], [T, F, F], [T, F, F]],
+        [[T, T, T], [F, T, T], [F, F, T]],
+        [[T, T, F], [T, T, F], [T, T, F]],
+        [[T, F, F], [F, F, F], [T, T, T]],
+        [[F, T, F], [T, T, T], [F, T, F]],
+        [[T, T, F], [F, T, F], [F, T, T]],
+    ];
+
+    // Matrices matching INCOMPLETE_FIELDS, indexed by row then column.
+    const INCOMPLETE_FIELD_BOOLS: [[[bool; 3]; 3]; 10] = [
+        [[F, F, F], [F, F, F], [F, F, F]],
+        [[T, F, F], [F, F, F], [F, F, F]],
+        [[F, F, F], [F, T, T], [F, T, T]],
+        [[T, F, T], [F, F, F], [T, F, T]],
+        [[F, T, F], [T, F, T], [T, F, T]],
+        [[F, T, F], [T, F, T], [F, T, F]],
+        [[F, T, F], [T, F, F], [T, F, F]],
+        [[F, F, T], [F, T, F], [F, F, T]],
+        [[T, T, F], [F, F, F], [F, T, T]],
+        [[F, T, T], [F, F, F], [T, T, F]],
+    ];
+
+    // Occupants matching SmallField::COMPLETIONS.
+    // Indexed by row then column. Field cells are X. The other cells are
+    // all unoccupied (1-1 with the field), all O, or a mix of both
+    // (the latter two are often impossible states).
+    const COMPLETION_XS: [[[Option<Player>; 3]; 3]; 8] = [
+        [[X, X, X], [N, N, N], [N, N, N]],
+        [[O, O, O], [X, X, X], [O, O, O]],
+        [[O, N, O], [N, O, N], [X, X, X]],
+        [[X, N, N], [X, N, N], [X, N, N]],
+        [[O, X, O], [O, X, O], [O, X, O]],
+        [[N, O, X], [N, O, X], [N, O, X]],
+        [[X, N, N], [N, X, N], [N, N, X]],
+        [[O, O, X], [O, X, O], [X, O, O]],
+    ];
+
+    // Occupants matching COMPLETE_FIELDS.
+    // Indexed by row then column. Field cells are X. The other cells are
+    // all unoccupied (1-1 with the field), all O, or a mix of both
+    // (the latter two are often impossible states).
+    const COMPLETE_FIELD_XS: [[[Option<Player>; 3]; 3]; 10] = [
+        [[X, X, X], [X, X, X], [X, X, X]],
+        [[O, O, O], [X, X, X], [X, X, X]],
+        [[X, O, X], [N, X, O], [X, N, X]],
+        [[N, X, N], [N, X, N], [X, X, X]],
+        [[X, X, X], [X, O, O], [X, O, O]],
+        [[X, X, X], [N, X, X], [O, N, X]],
+        [[X, X, N], [X, X, N], [X, X, N]],
+        [[X, O, O], [O, O, O], [X, X, X]],
+        [[O, X, N], [X, X, X], [O, X, N]],
+        [[X, X, N], [N, X, N], [N, X, X]],
+    ];
+
+    // Occupants matching INCOMPLETE_FIELDS.
+    // Indexed by row then column. Field cells are X. The other cells are
+    // all unoccupied (1-1 with the field), all O, or a mix of both
+    // (the latter two are often impossible states).
+    const INCOMPLETE_FIELD_XS: [[[Option<Player>; 3]; 3]; 10] = [
+        [[N, N, N], [N, N, N], [N, N, N]],
+        [[X, O, O], [O, O, O], [O, O, O]],
+        [[O, N, O], [N, X, X], [O, X, X]],
+        [[X, N, X], [N, N, N], [X, N, X]],
+        [[O, X, O], [X, O, X], [X, O, X]],
+        [[N, X, O], [X, N, X], [O, X, N]],
+        [[N, X, N], [X, N, N], [X, N, N]],
+        [[O, O, X], [O, X, O], [O, O, X]],
+        [[X, X, O], [N, O, N], [O, X, X]],
+        [[N, X, X], [N, N, N], [X, X, N]],
+    ];
+
+    // Occupants matching SmallField::COMPLETIONS.
+    // Indexed by row then column. Field cells are O. The other cells are
+    // all unoccupied (1-1 with the field), all X, or a mix of both
+    // (the latter two are often impossible states).
+    const COMPLETION_OS: [[[Option<Player>; 3]; 3]; 8] = [
+        [[O, O, O], [X, X, X], [X, X, X]],
+        [[N, X, N], [O, O, O], [X, N, X]],
+        [[N, N, N], [N, N, N], [O, O, O]],
+        [[O, X, X], [O, X, X], [O, X, X]],
+        [[X, O, N], [X, O, N], [X, O, N]],
+        [[N, N, O], [N, N, O], [N, N, O]],
+        [[O, X, X], [X, O, X], [X, X, O]],
+        [[N, X, O], [N, O, X], [O, N, X]],
+    ];
+
+    // Occupants matching COMPLETE_FIELDS.
+    // Indexed by row then column. Field cells are O. The other cells are
+    // all unoccupied (1-1 with the field), all X, or a mix of both
+    // (the latter two are often impossible states).
+    const COMPLETE_FIELD_OS: [[[Option<Player>; 3]; 3]; 10] = [
+        [[O, O, O], [O, O, O], [O, O, O]],
+        [[N, X, N], [O, O, O], [O, O, O]],
+        [[O, N, O], [N, O, N], [O, N, O]],
+        [[X, O, X], [X, O, X], [O, O, O]],
+        [[O, O, O], [O, X, N], [O, X, N]],
+        [[O, O, O], [N, O, O], [N, N, O]],
+        [[O, O, X], [O, O, X], [O, O, X]],
+        [[O, N, X], [N, X, N], [O, O, O]],
+        [[N, O, N], [O, O, O], [N, O, N]],
+        [[O, O, X], [X, O, X], [X, O, O]],
+    ];
+
+    // Occupants matching INCOMPLETE_FIELDS.
+    // Indexed by row then column. Field cells are O. The other cells are
+    // all unoccupied (1-1 with the field), all X, or a mix of both
+    // (the latter two are often impossible states).
+    const INCOMPLETE_FIELD_OS: [[[Option<Player>; 3]; 3]; 10] = [
+        [[X, X, X], [X, X, X], [X, X, X]],
+        [[O, N, X], [N, X, N], [X, N, X]],
+        [[N, N, N], [N, O, O], [N, O, O]],
+        [[O, X, O], [X, X, X], [O, X, O]],
+        [[X, O, N], [O, X, O], [O, N, O]],
+        [[N, O, N], [O, N, O], [N, O, N]],
+        [[X, O, X], [O, X, X], [O, X, X]],
+        [[N, X, O], [N, O, X], [N, X, O]],
+        [[O, O, N], [N, N, N], [N, O, O]],
+        [[X, O, O], [X, X, X], [O, O, X]],
+    ];
+
+    #[test]
+    fn test_expanded_cell_eq_field() {
+        for cell in SmallCell::ALL {
+            assert_eq!(cell.to_expanded_field(), cell.to_field().expand())
         }
     }
-}
 
-#[test]
-fn cell_field_mixed_bits() {
-    let cell_field = SmallField(0b101_010_011);
-
-    assert!(cell_field.is_cell_set(SmallCell(0)));
-    assert!(cell_field.is_cell_set(SmallCell(1)));
-    assert!(!cell_field.is_cell_set(SmallCell(2)));
-    assert!(!cell_field.is_cell_set(SmallCell(3)));
-    assert!(cell_field.is_cell_set(SmallCell(4)));
-    assert!(!cell_field.is_cell_set(SmallCell(5)));
-    assert!(cell_field.is_cell_set(SmallCell(6)));
-    assert!(!cell_field.is_cell_set(SmallCell(7)));
-    assert!(cell_field.is_cell_set(SmallCell(8)));
-}
-
-#[test]
-fn cell_field_set() {
-    for offset in 0..9 {
-        let mut cell_field = SmallField(0);
-        let cell_index = SmallCell(offset);
-        cell_field.set_cell(cell_index, true);
-        assert!(cell_field.is_cell_set(cell_index));
-
-        // Check other bits unchanged.
-        for other_offset in 0..9 {
-            if offset == other_offset {
-                continue;
-            }
-            assert!(!cell_field.is_cell_set(SmallCell(other_offset)));
+    #[test]
+    fn test_replicated_cell_eq_field() {
+        for cell in SmallCell::ALL {
+            assert_eq!(cell.to_replicated_field(), cell.to_field().replicate())
         }
     }
-}
 
-#[test]
-fn cell_field_unset() {
-    for offset in 0..9 {
-        let mut cell_field = SmallField(0b111_111_111);
-        let cell_index = SmallCell(offset);
-        cell_field.set_cell(cell_index, false);
-        assert!(!cell_field.is_cell_set(cell_index));
-
-        // Check other bits unchanged.
-        for other_offset in 0..9 {
-            if offset == other_offset {
-                continue;
-            }
-            assert!(cell_field.is_cell_set(SmallCell(other_offset)));
+    #[test]
+    fn test_bool_matrices() {
+        let fields = SmallField::COMPLETIONS
+            .into_iter()
+            .chain(COMPLETE_FIELDS)
+            .chain(INCOMPLETE_FIELDS);
+        let matrices = COMPLETION_BOOLS
+            .into_iter()
+            .chain(COMPLETE_FIELD_BOOLS)
+            .chain(INCOMPLETE_FIELD_BOOLS);
+        for (field, matrix) in fields.zip(matrices) {
+            assert_eq!(field, SmallField::from_bool_matrix(matrix));
+            assert_eq!(field.to_bool_matrix(), matrix);
         }
     }
-}
 
-#[test]
-fn cell_field_toggle() {
-    let cell_field = SmallField(0b101_010_011);
-    let inverse = cell_field.inverse();
-    for offset in 0..9 {
-        let mut cell_field = cell_field;
-        let cell_index = SmallCell(offset);
-        cell_field.toggle_cell(cell_index);
-        assert_eq!(
-            cell_field.is_cell_set(cell_index),
-            inverse.is_cell_set(cell_index)
-        );
+    #[test]
+    fn test_occupant_matrices() {
+        let fields = SmallField::COMPLETIONS
+            .into_iter()
+            .chain(COMPLETE_FIELDS)
+            .chain(INCOMPLETE_FIELDS);
+        let x_matrices = COMPLETION_XS
+            .into_iter()
+            .chain(COMPLETE_FIELD_XS)
+            .chain(INCOMPLETE_FIELD_XS);
+        let o_matrices = COMPLETION_OS
+            .into_iter()
+            .chain(COMPLETE_FIELD_OS)
+            .chain(INCOMPLETE_FIELD_OS);
+        for (field, matrix) in fields.clone().zip(x_matrices) {
+            assert_eq!(field, SmallField::from_occupant_matrix(matrix, Player::X));
+        }
+        for (field, matrix) in fields.zip(o_matrices) {
+            assert_eq!(field, SmallField::from_occupant_matrix(matrix, Player::O));
+        }
     }
-}
 
-#[test]
-fn cell_field_complete() {
-    for bits in 0..=SmallField::FILLED_BITS {
-        let cell_field = SmallField(bits);
+    #[test]
+    fn test_is_complete() {
+        for field in SmallField::COMPLETIONS.into_iter().chain(COMPLETE_FIELDS) {
+            assert!(field.is_complete())
+        }
+        for field in INCOMPLETE_FIELDS {
+            assert!(!field.is_complete())
+        }
+    }
 
-        // Test if is complete via brute force.
-        // Assumption: CellField::LINES are correct.
-        let is_complete = 'c: {
-            for line in SmallField::COMPLETIONS {
-                if cell_field.bits() & line.bits() == line.bits() {
-                    break 'c true;
+    #[test]
+    fn test_completion_cells() {
+        for field in SmallField::COMPLETIONS.into_iter().chain(COMPLETE_FIELDS) {
+            assert!(field.completion_cells().is_empty())
+        }
+        for field in INCOMPLETE_FIELDS {
+            let completion_cells = field.completion_cells();
+            // Completion cells should complete field.
+            for cell in completion_cells {
+                let mut with_cell_set = field;
+                with_cell_set.toggle_cell(cell);
+                assert!(
+                    with_cell_set.is_complete(),
+                    "completions = {completion_cells:?}\n\
+                    field = {field:?}\ncell = {cell:?}"
+                );
+            }
+            // Non-completion cells should not complete field.
+            for cell in !completion_cells {
+                if field.is_cell_set(cell) {
+                    continue;
                 }
-            }
-
-            false
-        };
-
-        assert_eq!(is_complete, cell_field.is_complete());
-    }
-}
-
-#[test]
-fn cell_field_winning_cells() {
-    for bits in 0..=SmallField::FILLED_BITS {
-        let cell_field = SmallField(bits);
-        let winning_cells = cell_field.completion_cells();
-        if cell_field.is_complete() {
-            // ALL bits not in field should still say win.
-            assert_eq!(winning_cells, cell_field.inverse());
-        } else {
-            for index in winning_cells {
-                let mut winning_field = cell_field;
-                winning_field.set_cell(index, true);
-                assert!(winning_field.is_complete());
-            }
-            for index in winning_cells.inverse() {
-                let mut losing_field = cell_field;
-                losing_field.set_cell(index, true);
-                assert!(!losing_field.is_complete());
+                let mut with_cell_set = field;
+                with_cell_set.toggle_cell(cell);
+                assert!(
+                    !with_cell_set.is_complete(),
+                    "completions = {completion_cells:?}\n\
+                    field = {field:?}\ncell = {cell:?}"
+                );
             }
         }
     }
-}
 
-#[test]
-fn sub_board_xo_fields_round_trip() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Bit overlap invalid.
-            if x_bits & o_bits != 0 {
-                continue;
-            }
-
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let sub_board = SmallBoard::from_xo_fields_unchecked(x_field, o_field);
-            assert_eq!(sub_board.x_cells(), x_field);
-            assert_eq!(sub_board.o_cells(), o_field);
-        }
-    }
-}
-
-#[test]
-fn sub_board_player_fields_eq_xo_fields() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Bit overlap invalid.
-            if x_bits & o_bits != 0 {
-                continue;
-            }
-
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-
-            assert_eq!(
-                SmallBoard::from_xo_fields_unchecked(x_field, o_field),
-                SmallBoard::from_player_fields_unchecked(Player::X, x_field, o_field)
-            );
-            assert_eq!(
-                SmallBoard::from_xo_fields_unchecked(x_field, o_field),
-                SmallBoard::from_player_fields_unchecked(Player::O, o_field, x_field)
-            );
-        }
-    }
-}
-
-#[test]
-fn sub_board_reject_overlapping_fields() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let result_xo = SmallBoard::try_from_xo_cells(x_field, o_field);
-            let result_px = SmallBoard::try_from_player_cells(Player::X, x_field, o_field);
-            let result_po = SmallBoard::try_from_player_cells(Player::O, o_field, x_field);
-
-            if x_bits & o_bits == 0 {
-                // No overlap; ok.
-                assert!(result_xo.is_ok());
-                assert!(result_px.is_ok());
-                assert!(result_po.is_ok());
-            } else {
-                // Overlap; err.
-                assert!(result_xo.is_err());
-                assert!(result_px.is_err());
-                assert!(result_po.is_err());
-            }
-        }
-    }
-}
-
-#[test]
-fn sub_board_player_matrix_round_trip() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            let player_matrix = sub_board.to_occupant_matrix();
-            let from_matrix = SmallBoard::from_occupant_matrix(player_matrix);
-            assert_eq!(sub_board, from_matrix);
-        }
-    }
-}
-
-#[test]
-fn sub_board_player_matrix_from_bits() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            // Correctness of these functions verified in another test.
-            let player_matrix = sub_board.to_occupant_matrix();
-            let x_bool_matrix = x_field.to_bool_matrix();
-            let o_bool_matrix = o_field.to_bool_matrix();
-
-            // Compare player matrix to bool matrices.
-            for row in 0..3 {
-                for col in 0..3 {
-                    let x = x_bool_matrix[row][col];
-                    let o = o_bool_matrix[row][col];
-                    let p = player_matrix[row][col];
-                    match p {
-                        None => assert!(!x && !o),
-                        Some(Player::X) => assert!(x && !o),
-                        Some(Player::O) => assert!(!x && o),
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn sub_board_variable_player_field() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            assert_eq!(sub_board.player_cells(Player::X), x_field);
-            assert_eq!(sub_board.player_cells(Player::O), o_field);
-        }
-    }
-}
-
-#[test]
-fn sub_board_filled_cells() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            let filled_bits = x_bits | o_bits;
-            assert_eq!(sub_board.occupied_cells().0, filled_bits);
-        }
-    }
-}
-
-#[test]
-fn sub_board_unfilled_cells() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            let unfilled_bits = !(x_bits | o_bits) & SmallField::FILLED_BITS;
-            assert_eq!(sub_board.unoccupied_cells().0, unfilled_bits);
-        }
-    }
-}
-
-#[test]
-fn sub_board_cell_occupancy() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            for offset in 0..9 {
-                // Manual offset/mask check.
-                let cell_index = SmallCell(offset);
-                let mask = 1 << offset;
-                let is_x = x_bits & mask != 0;
-                let is_o = o_bits & mask != 0;
-
-                if is_x {
-                    assert!(sub_board.is_cell_occupied(cell_index));
-                    assert!(!sub_board.is_cell_unoccupied(cell_index));
-                    assert!(sub_board.is_cell_occupied_by(cell_index, Player::X));
-                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::O));
-                    assert!(sub_board.cell_occupant(cell_index) == Some(Player::X));
-                } else if is_o {
-                    assert!(sub_board.is_cell_occupied(cell_index));
-                    assert!(!sub_board.is_cell_unoccupied(cell_index));
-                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::X));
-                    assert!(sub_board.is_cell_occupied_by(cell_index, Player::O));
-                    assert!(sub_board.cell_occupant(cell_index) == Some(Player::O));
+    #[test]
+    fn test_expand() {
+        for field in SmallField::COMPLETIONS
+            .into_iter()
+            .chain(COMPLETE_FIELDS)
+            .chain(INCOMPLETE_FIELDS)
+        {
+            let expanded = field.expand();
+            expanded.foreach_subfield(|sf, sc| {
+                if field.is_cell_set(sc) {
+                    assert!(sf.is_filled(), "subfield {sc:?} should be filled")
                 } else {
-                    assert!(!sub_board.is_cell_occupied(cell_index));
-                    assert!(sub_board.is_cell_unoccupied(cell_index));
-                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::X));
-                    assert!(!sub_board.is_cell_occupied_by(cell_index, Player::O));
-                    assert!(sub_board.cell_occupant(cell_index).is_none());
+                    assert!(sf.is_empty(), "subfield {sc:?} should be empty");
                 }
-            }
+            });
         }
     }
-}
 
-#[test]
-fn sub_board_set_field() {
-    for field_bits in 0..=SmallField::FILLED_BITS {
-        for player in Player::EACH {
-            let field = SmallField(field_bits);
-
-            // Completely zero out other field.
-            let mut sub_board =
-                SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
-            sub_board.set_player_cells(player.opp(), field);
-            assert_eq!(sub_board.player_cells(player), SmallField::EMPTY);
-            assert_eq!(sub_board.player_cells(player.opp()), field);
-            assert_eq!(sub_board.occupied_cells(), field);
-
-            // Zero out part of other field.
-            let mut sub_board = SmallBoard::from_player_fields_unchecked(
-                player,
-                SmallField::FILLED,
-                SmallField::EMPTY,
-            );
-            sub_board.set_player_cells(player.opp(), field);
-            assert_eq!(sub_board.player_cells(player), field.inverse());
-            assert_eq!(sub_board.player_cells(player.opp()), field);
-            assert_eq!(sub_board.occupied_cells(), SmallField::FILLED);
-
-            // Complementary fields create filled sub board.
-            let mut sub_board =
-                SmallBoard::from_player_fields_unchecked(player, field, SmallField::EMPTY);
-            sub_board.set_player_cells(player.opp(), field.inverse());
-            assert_eq!(sub_board.player_cells(player), field);
-            assert_eq!(sub_board.player_cells(player.opp()), field.inverse());
-            assert_eq!(sub_board.occupied_cells(), SmallField::FILLED);
-        }
-    }
-}
-
-#[test]
-fn sub_board_set_cell_played() {
-    todo!();
-}
-
-#[test]
-fn sub_board_set_cell_empty() {
-    todo!();
-}
-
-#[test]
-fn sub_board_is_filled() {
-    for x_bits in 0..=SmallField::FILLED_BITS {
-        for o_bits in 0..=SmallField::FILLED_BITS {
-            // Only valid boards tested.
-            let x_field = SmallField(x_bits);
-            let o_field = SmallField(o_bits);
-            let Ok(sub_board) = SmallBoard::try_from_xo_cells(x_field, o_field) else {
-                continue;
-            };
-
-            if x_bits | o_bits == 0b111_111_111 {
-                assert!(sub_board.is_filled());
-                assert!(!sub_board.is_empty());
-            } else if x_bits | o_bits == 0 {
-                assert!(!sub_board.is_filled());
-                assert!(sub_board.is_empty());
-            } else {
-                assert!(!sub_board.is_filled());
-                assert!(!sub_board.is_empty());
-            }
+    #[test]
+    fn test_replicate() {
+        for field in SmallField::COMPLETIONS
+            .into_iter()
+            .chain(COMPLETE_FIELDS)
+            .chain(INCOMPLETE_FIELDS)
+        {
+            let replicated = field.replicate();
+            replicated.foreach_subfield(|sf, sc| assert_eq!(sf, field, "subfield {sc:?}"));
         }
     }
 }

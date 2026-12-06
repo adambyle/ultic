@@ -1,4 +1,12 @@
 //! High-performance engine for Ultimate Tic-Tac-Toe.
+//!
+//! Board state is represented using packed bitfields, which turns board
+//! completion and legality checks into simple masks. The API exposes
+//! methods to interact with the underlying representation.
+//!
+//! To get started, use [`Game::START`] or [start from some initial
+//! state](Game::with_state).
+#![warn(missing_docs)]
 
 use std::{
     error::Error,
@@ -18,7 +26,9 @@ mod tests;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[repr(u8)]
 pub enum Player {
+    /// X typically goes first.
     X,
+    /// O typically goes second.
     O,
 }
 
@@ -555,7 +565,7 @@ impl SmallField {
         let mut bits = 0;
         for cell in self {
             let small_field_bits = f(cell).0 as u128;
-            bits |= small_field_bits << (cell.offset() * 9);
+            bits |= small_field_bits << (cell.0 * 9);
         }
         BigField(bits)
     }
@@ -567,11 +577,10 @@ impl SmallField {
     /// in the big field corresponding to the cell.
     pub fn expand_state_fn<F: FnMut(SmallCell, bool) -> SmallField>(self, mut f: F) -> BigField {
         let mut bits = 0;
-        for offset in 0..9 {
-            let cell = SmallCell(offset);
+        for cell in SmallCell::ALL {
             let is_set = self.is_cell_set(cell);
             let small_field_bits = f(cell, is_set).0 as u128;
-            bits |= small_field_bits << (offset * 9);
+            bits |= small_field_bits << (cell.0 * 9);
         }
         BigField(bits)
     }
@@ -579,6 +588,8 @@ impl SmallField {
     // Misc.
 
     /// Sample a random set cell from this field.
+    ///
+    /// Returns [`None`] if the field is empty.
     #[cfg(feature = "rand")]
     pub fn random(self) -> Option<SmallCell> {
         if self.0 == 0 {
@@ -656,10 +667,11 @@ impl IntoIterator for SmallField {
 
 impl Debug for SmallField {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let top_line = self.0 >> 6;
-        let mid_line = (self.0 >> 3) & 0b111;
-        let bot_line = self.0 & 0b111;
-        write!(f, "{top_line:b}-{mid_line:b}-{bot_line:b}")
+        let rev = self.0.reverse_bits();
+        let top_line = rev >> 13;
+        let mid_line = (rev >> 10) & 0b111;
+        let bot_line = (rev >> 7) & 0b111;
+        write!(f, "{top_line:03b}-{mid_line:03b}-{bot_line:03b}")
     }
 }
 
@@ -669,7 +681,7 @@ impl Display for SmallField {
         let top_line = rev >> 13;
         let mid_line = (rev >> 10) & 0b111;
         let bot_line = (rev >> 7) & 0b111;
-        write!(f, "{top_line:b}\n{mid_line:b}\n{bot_line:b}\n")
+        write!(f, "{top_line:03b}\n{mid_line:03b}\n{bot_line:03b}\n")
     }
 }
 
@@ -1104,6 +1116,7 @@ impl BigIndex {
 
     // Values and properties.
 
+    /// Row or column number.
     pub const fn value(self) -> u8 {
         self.0
     }
@@ -1226,6 +1239,10 @@ pub struct BigField(u128);
 
 impl BigField {
     // Constants, constructors, and transformers.
+
+    // SmallField::COUNT is used for building lookup tables.
+    // There are too many BigField variations for that
+    // to be needed here.
 
     /// Empty field; a set with no cells.
     pub const EMPTY: Self = BigField(0);
@@ -2251,9 +2268,18 @@ impl Display for PlayCellError {
 
 impl Error for PlayCellError {}
 
+/// The state of a game of Ultimate Tic-Tac-Toe.
+///
+/// Use [`Game::START`] or [`Game::with_state`] to create a game instance,
+/// and [`Game::play_cell`] to advance the game forward. Use
+/// [`Game::is_game_over`] and [`Game::winner`] to determine the outcome.
+///
+/// The API supports manual overrides of game state, including mutations
+/// which would create a state that is otherwise impossible to reach.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Game {
     board: BigBoard,
+    /// Which player (X or O) is next to play.
     pub turn: Player,
     required_subboard: Option<SmallCell>,
 }
@@ -2261,32 +2287,61 @@ pub struct Game {
 impl Game {
     // Constants, constructors, and transformers.
 
+    /// The initial state of a game of Ultimate Tic-Tac-Toe.
     pub const START: Self = Self {
         board: BigBoard::EMPTY,
         turn: Player::X,
         required_subboard: None,
     };
 
-    // TODO new with state.
+    /// Returns a game with the given board state.
+    ///
+    /// If `required_subboard` points to a
+    /// [closed subboard](BigBoard::is_subboard_closed),
+    /// it is reverted to [`None`].
+    pub const fn with_state(
+        board: BigBoard,
+        turn: Player,
+        mut required_subboard: Option<SmallCell>,
+    ) -> Self {
+        if let Some(subboard) = required_subboard
+            && board.is_subboard_closed(subboard)
+        {
+            required_subboard = None;
+        }
+        Self {
+            board,
+            turn,
+            required_subboard,
+        }
+    }
 
     // Values and properties.
 
+    /// Returns the game's current board state.
     pub const fn board(&self) -> &BigBoard {
         &self.board
     }
 
+    /// Returns the subboard that the current player is required to play in.
+    ///
+    /// If the player may play anywhere on the board, returns [`None`].
     pub const fn required_subboard(&self) -> Option<SmallCell> {
         self.required_subboard
     }
 
+    /// Returns which player has won the game if any.
     pub const fn winner(&self) -> Option<Player> {
         self.board.winner()
     }
 
+    /// Returns [`true`] if it is impossible for either player to win.
     pub fn is_cat(&self) -> bool {
         self.board.is_cat()
     }
 
+    /// Returns [`true`] if either player has won
+    /// or it is a cat game.
     pub fn is_game_over(&self) -> bool {
         self.winner().is_some() || self.is_cat()
     }
@@ -2306,6 +2361,9 @@ impl Game {
         }
     }
 
+    /// Returns [`true`] if it is legal for the current player
+    /// to play in the specified cell. This verifies required
+    /// subboard and cell occupancy.
     pub const fn is_cell_legal(&self, cell: BigCell) -> bool {
         if self.board.is_cell_occupied(cell) {
             return false;
@@ -2318,6 +2376,10 @@ impl Game {
     }
 
     /// Determines cause of illegal cell.
+    ///
+    /// This function should only be called in the event
+    /// a cell is certainly illegal. For checked verification,
+    /// use [`check_cell_legal`](Self::check_cell_legal).
     const fn play_cell_error(&self, cell: BigCell) -> PlayCellError {
         let played_subboard = cell.subboard();
         if let Some(required_subboard) = self.required_subboard
@@ -2334,23 +2396,56 @@ impl Game {
         }
     }
 
-    pub const fn check_cell_legal(&self, cell_index: BigCell) -> Result<(), PlayCellError> {
-        if self.is_cell_legal(cell_index) {
+    /// Verifies whether the current player can legally play
+    /// in the specified cell. If they cannot, returns a [`PlayCellError`].
+    pub const fn check_cell_legal(&self, cell: BigCell) -> Result<(), PlayCellError> {
+        if self.is_cell_legal(cell) {
             Ok(())
         } else {
-            Err(self.play_cell_error(cell_index))
+            Err(self.play_cell_error(cell))
         }
     }
 
     // Mutation.
 
-    // TODO more mutation in line with constructor todos.
+    /// Overrides the game's board state without affecting
+    /// turn or required subboard.
+    ///
+    /// If the required subboard is closed by the replacement of
+    /// game state, it is reset to [`None`].
+    pub const fn set_board(&mut self, board: BigBoard) {
+        self.board = board;
+        if let Some(subboard) = self.required_subboard
+            && board.is_subboard_closed(subboard)
+        {
+            self.required_subboard = None;
+        }
+    }
 
+    /// Overrides the required subboard to [`None`] so that the current
+    /// player may play in any subboard.
+    pub const fn clear_required_subboard(&mut self) {
+        self.required_subboard = None;
+    }
+
+    /// Overrides the subboard the current player is required to play in.
+    ///
+    /// If the specified subboard is [closed](BigBoard::is_subboard_closed),
+    /// this operation fails and returns [`false`].
+    pub const fn set_required_subboard(&mut self, subboard_cell: SmallCell) -> bool {
+        if self.board.is_subboard_closed(subboard_cell) {
+            return false;
+        }
+        self.required_subboard = Some(subboard_cell);
+        true
+    }
+
+    /// Advances to the next turn (X to O and O to X).
     pub const fn next_turn(&mut self) {
         self.turn = self.turn.opp()
     }
 
-    /// Fills a cell on the game board. Automatically adjust
+    /// Fills a cell on the game board. Automatically adjusts
     /// the next required sub-board and advances the turn.
     ///
     /// If the cell is illegal:
