@@ -437,7 +437,7 @@ pub trait Simulate {
             while !self.game_state().is_game_over() {
                 if let Err(err) = self.advance() {
                     break 'outcome PlayoutOutcome::Forfeit {
-                        winner: self.game_state().turn.other(),
+                        winner: self.game_state().turn.opp(),
                         play_cell_error: err,
                     };
                 }

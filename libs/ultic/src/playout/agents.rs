@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::{BigCell, BigField, BigIndex, playout::Agent};
+use crate::{BigCell, BigIndex, playout::Agent};
 
 use super::PlayoutSnapshot;
 
@@ -59,31 +59,8 @@ impl Agent for FirstOptionAgent {
     }
 }
 
-fn opportunistic_field(state: &PlayoutSnapshot) -> BigField {
-    let mut strategy = state.game.strategy();
-    let not_losing = !strategy.game_losing();
-    strategy
-        .game_winning()
-        .or_else(|| strategy.subboard_winning() & !strategy.subboard_losing())
-        .or_else(|| strategy.subboard_winning() & not_losing & !strategy.subboard_self_blocking())
-        .or_else(|| strategy.subboard_winning() & not_losing & !strategy.game_self_blocking())
-        .or_else(|| strategy.subboard_winning() & not_losing)
-        .or_else(|| not_losing)
-        .or_else(|| state.game.legal_cells())
-}
-
-/// Agent which wins when possible.
-pub struct OpportunisticAgent;
-
-impl Agent for OpportunisticAgent {
-    fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
-        let field = opportunistic_field(state);
-        field.into_iter().next().unwrap()
-    }
-}
-
 #[cfg(feature = "rand")]
-pub use rand::{RandomAgent, RandomOpportunisticAgent};
+pub use rand::RandomAgent;
 
 #[cfg(feature = "rand")]
 pub mod rand {
@@ -94,17 +71,6 @@ pub mod rand {
     impl Agent for RandomAgent {
         fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
             state.legal_cells().random().unwrap()
-        }
-    }
-
-    /// Agent which wins when possible.
-    /// Chooses from candidates randomly.
-    pub struct RandomOpportunisticAgent;
-
-    impl Agent for RandomOpportunisticAgent {
-        fn choose_cell_from_snapshot(&mut self, state: &PlayoutSnapshot) -> BigCell {
-            let field = opportunistic_field(state);
-            field.random().unwrap()
         }
     }
 }
