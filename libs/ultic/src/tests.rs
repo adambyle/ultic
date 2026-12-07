@@ -502,3 +502,59 @@ mod small_board {
         }
     }
 }
+
+mod big_field {
+    use crate::*;
+
+    #[test]
+    fn test_subfield_matrix() {
+        let mut subfields = [[SmallField::EMPTY; 3]; 3];
+        for cell in SmallCell::ALL {
+            subfields[cell.row().0 as usize][cell.col().0 as usize] = cell.to_field();
+        }
+        let field = BigField::from_subfield_matrix(subfields);
+        field.foreach_subfield(|sf, sc| {
+            assert_eq!(sc.to_field(), sf);
+        });
+        assert_eq!(field.to_subfield_matrix(), subfields);
+    }
+
+    #[test]
+    fn test_bool_matrix() {
+        const F: bool = false;
+        const T: bool = true;
+        const MATRIX: [[bool; 9]; 9] = [
+            [T, F, F, F, T, F, F, F, T],
+            [F, F, F, F, F, F, F, F, F],
+            [F, F, F, F, F, F, F, F, F],
+            [F, F, F, F, F, F, F, F, F],
+            [T, F, F, F, T, F, F, F, T],
+            [F, F, F, F, F, F, F, F, F],
+            [F, F, F, F, F, F, F, F, F],
+            [F, F, F, F, F, F, F, F, F],
+            [T, F, F, F, T, F, F, F, T],
+        ];
+        let field = BigField::from_bool_matrix(MATRIX);
+        field.foreach_subfield(|sf, sc| {
+            assert_eq!(sc.to_field(), sf);
+        });
+        assert_eq!(field.to_bool_matrix(), MATRIX);
+    }
+
+    #[test]
+    fn test_nested_bool_matrices() {
+        let mut matrix = [[[[false; 3]; 3]; 3]; 3];
+        for cell in SmallCell::ALL {
+            matrix[cell.row().0 as usize][cell.col().0 as usize] =
+                cell.to_field().inverse().to_bool_matrix();
+        }
+        let field = BigField::from_nested_bool_matrices(matrix);
+        field.foreach_subfield(|sf, sc| {
+            assert_eq!(!sc.to_field(), sf);
+        });
+        assert_eq!(field.to_nested_bool_matrices(), matrix);
+    }
+
+    // We omit occupant matrix tests for simplicity.
+    // BigBoard::from_occupant_matrix tests will cover that code.
+}

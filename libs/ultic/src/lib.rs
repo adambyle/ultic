@@ -11,7 +11,7 @@
 use std::{
     error::Error,
     fmt::{self, Debug, Display, Formatter},
-    ops::{BitAnd, BitOr, BitXor, Not},
+    ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Not},
 };
 
 pub mod playout;
@@ -635,6 +635,18 @@ impl BitAnd<SmallCell> for SmallField {
     }
 }
 
+impl BitAndAssign for SmallField {
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0 &= rhs.0;
+    }
+}
+
+impl BitAndAssign<SmallCell> for SmallField {
+    fn bitand_assign(&mut self, rhs: SmallCell) {
+        *self &= rhs.to_field();
+    }
+}
+
 impl BitOr for SmallField {
     type Output = SmallField;
 
@@ -651,6 +663,18 @@ impl BitOr<SmallCell> for SmallField {
     }
 }
 
+impl BitOrAssign for SmallField {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl BitOrAssign<SmallCell> for SmallField {
+    fn bitor_assign(&mut self, rhs: SmallCell) {
+        *self |= rhs.to_field();
+    }
+}
+
 impl BitXor for SmallField {
     type Output = SmallField;
 
@@ -664,6 +688,18 @@ impl BitXor<SmallCell> for SmallField {
 
     fn bitxor(self, rhs: SmallCell) -> Self::Output {
         self ^ rhs.to_field()
+    }
+}
+
+impl BitXorAssign for SmallField {
+    fn bitxor_assign(&mut self, rhs: Self) {
+        self.0 ^= rhs.0;
+    }
+}
+
+impl BitXorAssign<SmallCell> for SmallField {
+    fn bitxor_assign(&mut self, rhs: SmallCell) {
+        *self ^= rhs.to_field();
     }
 }
 
@@ -785,17 +821,6 @@ impl SmallBoard {
         let x_bits = (x_field.0 as u32) << Self::X_FIELD_OFFSET;
         let o_bits = (o_field.0 as u32) << Self::O_FIELD_OFFSET;
         Self(x_bits | o_bits)
-    }
-
-    const fn from_player_fields_unchecked(
-        player_1: Player,
-        field_1: SmallField,
-        field_2: SmallField,
-    ) -> Self {
-        match player_1 {
-            Player::X => Self::from_xo_fields_unchecked(field_1, field_2),
-            Player::O => Self::from_xo_fields_unchecked(field_2, field_1),
-        }
     }
 
     /// Creates a board from the X and O cells.
@@ -1286,7 +1311,7 @@ impl BigField {
 
     /// Returns a big field with one subfield set.
     pub const fn with_subfield(subfield_cell: SmallCell, subfield: SmallField) -> Self {
-        let bits = (subfield.bits() as u128) << (subfield_cell.0 * 9);
+        let bits = (subfield.0 as u128) << (subfield_cell.0 * 9);
         Self(bits)
     }
 
@@ -1450,8 +1475,7 @@ impl BigField {
 
     /// Returns the subfield corresponding to the specified cell.
     pub const fn subfield(self, subfield_cell: SmallCell) -> SmallField {
-        let offset = subfield_cell.0 * 9;
-        let bits = self.0 >> offset;
+        let bits = self.0 >> (subfield_cell.0 * 9);
         SmallField::from_bits(bits as u16)
     }
 
@@ -1475,19 +1499,32 @@ impl BigField {
     /// Overwrites subfield corresponding to the specified cell.
     pub const fn set_subfield(&mut self, subfield_cell: SmallCell, subfield: SmallField) {
         let offset = subfield_cell.0 * 9;
-        let subfield_mask = !((SmallField::FILLED_BITS as u128) << offset);
-        let subfield_bits = (subfield.bits() as u128) << offset;
-        self.0 &= subfield_mask;
-        self.0 |= subfield_bits;
+        self.0 &= !((SmallField::FILLED_BITS as u128) << offset);
+        self.0 |= (subfield.0 as u128) << offset;
     }
 
     /// Empties subfield corresponding to the specified cell.
     pub const fn clear_subfield(&mut self, subfield_cell: SmallCell) {
-        // TODO does compiler optimize away subfield_bits operations?
-        self.set_subfield(subfield_cell, SmallField::EMPTY);
+        self.0 &= !((SmallField::FILLED_BITS as u128) << (subfield_cell.0 * 9));
     }
 
     // Converters.
+
+    /// Matrix of constituent subfields.
+    pub const fn to_subfield_matrix(self) -> [[SmallField; 3]; 3] {
+        let mut matrix = [[SmallField::EMPTY; 3]; 3];
+        let mut row = 0;
+        while row < 3 {
+            let mut col = 0;
+            while col < 3 {
+                let subfield_cell = SmallCell::try_from_row_col(row as u8, col as u8).unwrap();
+                matrix[row][col] = self.subfield(subfield_cell);
+                col += 1;
+            }
+            row += 1;
+        }
+        matrix
+    }
 
     /// Matrix of true/false values representing filled/unfilled state.
     ///
@@ -1521,10 +1558,6 @@ impl BigField {
         }
         matrices
     }
-
-    // TODO add a trait that is blanket implemented for functions
-    // taking one argument and two arguments (two arguments implemented
-    // below), see also BigBoard transformers.
 
     /// Run a function on each subfield in order.
     pub fn foreach_subfield<F: FnMut(SmallField, SmallCell)>(self, mut f: F) {
@@ -1580,6 +1613,18 @@ impl BitAnd<BigCell> for BigField {
     }
 }
 
+impl BitAndAssign for BigField {
+    fn bitand_assign(&mut self, rhs: Self) {
+        self.0 &= rhs.0;
+    }
+}
+
+impl BitAndAssign<BigCell> for BigField {
+    fn bitand_assign(&mut self, rhs: BigCell) {
+        *self &= rhs.to_field();
+    }
+}
+
 impl BitOr for BigField {
     type Output = BigField;
 
@@ -1596,6 +1641,18 @@ impl BitOr<BigCell> for BigField {
     }
 }
 
+impl BitOrAssign for BigField {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+impl BitOrAssign<BigCell> for BigField {
+    fn bitor_assign(&mut self, rhs: BigCell) {
+        *self |= rhs.to_field();
+    }
+}
+
 impl BitXor for BigField {
     type Output = BigField;
 
@@ -1609,6 +1666,18 @@ impl BitXor<BigCell> for BigField {
 
     fn bitxor(self, rhs: BigCell) -> Self::Output {
         self ^ rhs.to_field()
+    }
+}
+
+impl BitXorAssign for BigField {
+    fn bitxor_assign(&mut self, rhs: Self) {
+        self.0 ^= rhs.0;
+    }
+}
+
+impl BitXorAssign<BigCell> for BigField {
+    fn bitxor_assign(&mut self, rhs: BigCell) {
+        *self ^= rhs.to_field();
     }
 }
 
@@ -1632,9 +1701,9 @@ impl IntoIterator for BigField {
 impl Debug for BigField {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for offset in 0..9 {
-            let sub_board_index = SmallCell(offset);
-            let sub_field = self.subfield(sub_board_index);
-            write!(f, "{sub_field:?}")?;
+            let subfield_cell = SmallCell(offset);
+            let subfield = self.subfield(subfield_cell);
+            write!(f, "{subfield:?}")?;
             if offset != 8 {
                 write!(f, " - ")?;
             }
@@ -1647,12 +1716,8 @@ impl Display for BigField {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         for row in BigIndex::ALL {
             for col in BigIndex::ALL {
-                let cell_index = BigCell::from_row_col(row, col);
-                let symbol = if self.is_cell_set(cell_index) {
-                    "1"
-                } else {
-                    "0"
-                };
+                let cell = BigCell::from_row_col(row, col);
+                let symbol = if self.is_cell_set(cell) { "1" } else { "0" };
                 write!(f, "{symbol}")?;
                 if col.0 == 2 || col.0 == 5 {
                     write!(f, " ")?;
@@ -1678,10 +1743,10 @@ impl Iterator for BigFieldIter {
         if self.0 == 0 {
             return None;
         }
-        let bit_index = self.0.trailing_zeros();
+        let offset = self.0.trailing_zeros();
         // Clear the lowest set bit.
         self.0 &= self.0 - 1;
-        Some(BigCell(bit_index as u8))
+        Some(BigCell(offset as u8))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1752,9 +1817,9 @@ impl BigBoard {
         x_cells: BigField,
         o_cells: BigField,
     ) -> Result<Self, BigOverlapError> {
-        let overlap = x_cells.bits() & o_cells.bits();
-        if overlap != 0 {
-            return Err(BigOverlapError(BigField(overlap)));
+        let overlap = x_cells & o_cells;
+        if !overlap.is_empty() {
+            return Err(BigOverlapError(overlap));
         }
 
         Ok(Self::from_xo_fields_unchecked(x_cells, o_cells))
@@ -1780,6 +1845,8 @@ impl BigBoard {
             Player::O => Self::try_from_xo_cells(player_2_cells, player_1_cells),
         }
     }
+
+    // TODO add from subboard matrix?
 
     /// Constructs a board from a 9x9 matrix of cell states: X, O, or [`None`].
     ///
@@ -1880,17 +1947,17 @@ impl BigBoard {
     }
 
     /// Returns the cells corresponding to subboards
-    /// which are playable because they have unoccupied cells
-    /// and a result has not been reached.
-    pub const fn open_subboards(self) -> SmallField {
-        self.closed_subboards().inverse()
+    /// which are *completely filled*. A more useful
+    /// field is [`closed_subboards`](Self::closed_subboards).
+    pub const fn filled_subboards(self) -> SmallField {
+        self.filled_subboards
     }
 
     /// Returns [`true`] if the subboard corresponding to
-    /// the specified cell is playable because it has unoccupied
-    /// cells and a result has not been reached.
-    pub const fn is_subboard_open(self, subboard_cell: SmallCell) -> bool {
-        !self.is_subboard_closed(subboard_cell)
+    /// the specified cell is *completely filled*. A more useful
+    /// function is [`is_subboard_closed`](Self::is_subboard_closed).
+    pub const fn is_subboard_filled(self, subboard_cell: SmallCell) -> bool {
+        self.filled_subboards.is_cell_set(subboard_cell)
     }
 
     /// Returns the cells corresponding to subboards
@@ -1910,17 +1977,17 @@ impl BigBoard {
     }
 
     /// Returns the cells corresponding to subboards
-    /// which are *completely filled*. A more useful
-    /// field is [`closed_subboards`](Self::closed_subboards).
-    pub const fn filled_subboards(self) -> SmallField {
-        self.filled_subboards
+    /// which are playable because they have unoccupied cells
+    /// and a result has not been reached.
+    pub const fn open_subboards(self) -> SmallField {
+        self.closed_subboards().inverse()
     }
 
     /// Returns [`true`] if the subboard corresponding to
-    /// the specified cell is *completely filled*. A more useful
-    /// function is [`is_subboard_closed`](Self::is_subboard_closed).
-    pub const fn is_subboard_filled(self, subboard_cell: SmallCell) -> bool {
-        self.filled_subboards.is_cell_set(subboard_cell)
+    /// the specified cell is playable because it has unoccupied
+    /// cells and a result has not been reached.
+    pub const fn is_subboard_open(self, subboard_cell: SmallCell) -> bool {
+        !self.is_subboard_closed(subboard_cell)
     }
 
     /// Returns the winners of the subboards structured
@@ -1963,12 +2030,6 @@ impl BigBoard {
         self.filter_subboards(|sb, _| sb.player_can_win(player))
     }
 
-    /// Returns subboards which are either won by the given
-    /// player or the player is capable of winning.
-    pub fn player_subboard_potential(self, player: Player) -> SmallField {
-        self.subboard_winners.player_cells(player) | self.player_winnable_subboards(player)
-    }
-
     /// Returns the cells corresponding to incomplete subboards
     /// which the specified player is capable of winning by playing
     /// a single cell (see [`SmallBoard::player_can_immediately_win`]).
@@ -1976,18 +2037,27 @@ impl BigBoard {
         self.filter_subboards(|sb, _| sb.player_can_immediately_win(player))
     }
 
+    /// Returns subboards which are either won by the given
+    /// player or the player is capable of winning.
+    pub fn player_subboard_potential(self, player: Player) -> SmallField {
+        self.subboard_winners.player_cells(player) | self.player_winnable_subboards(player)
+    }
+
     /// Returns which subboards, when won by the given player,
     /// result in a winning game for that player. Includes only
     /// subboards the player can actually win.
     pub fn player_winning_subboards(self, player: Player) -> SmallField {
         // Subboards: if won, win the game.
-        let winning_subboards = self
+        let mut winning_subboards = self
             .subboard_winners
             .player_cells(player)
             .completion_cells();
-        // Subboards: can win. Includes only open subboards.
-        let winnable_subboards = self.player_winnable_subboards(player);
-        winning_subboards & winnable_subboards
+        // Exclude filled subboards.
+        winning_subboards &= !self.filled_subboards;
+        // Game-winning subboards that are actually winnable.
+        self.filter_subboards(|subboard, subboard_cell| {
+            winning_subboards.is_cell_set(subboard_cell) && subboard.player_can_win(player)
+        })
     }
 
     /// Returns which cells on the board, when played,
@@ -2005,8 +2075,21 @@ impl BigBoard {
     /// Returns which cells on the board, when player,
     /// immediately win the game for the given player.
     pub fn player_winning_cells(self, player: Player) -> BigField {
-        self.player_subboard_winning_cells(player)
-            .mask_subfields(self.player_winning_subboards(player))
+        // Subboards: if won, win the game.
+        let mut winning_subboards = self
+            .subboard_winners
+            .player_cells(player)
+            .completion_cells();
+        // Exclude filled subboards.
+        winning_subboards &= !self.filled_subboards;
+        // Subboard-winning cells in game-winning subboards.
+        self.map_subboards_to_fields(|subboard, subboard_cell| {
+            if winning_subboards.is_cell_set(subboard_cell) && subboard.player_can_win(player) {
+                subboard.player_winning_cells(player)
+            } else {
+                SmallField::EMPTY
+            }
+        })
     }
 
     /// Returns [`true`] if the specified player has the potential
@@ -2112,12 +2195,12 @@ impl BigBoard {
     pub fn set_player_cells(&mut self, player: Player, occupied_cells: BigField) {
         match player {
             Player::X => {
-                self.x_field.0 |= occupied_cells.0;
-                self.o_field.0 &= !occupied_cells.0;
+                self.x_field = occupied_cells;
+                self.o_field &= !occupied_cells;
             }
             Player::O => {
-                self.o_field.0 |= occupied_cells.0;
-                self.x_field.0 &= !occupied_cells.0;
+                self.o_field = occupied_cells;
+                self.x_field &= !occupied_cells;
             }
         }
         self.compute_results();
@@ -2136,6 +2219,8 @@ impl BigBoard {
     pub const fn clear_subboard(&mut self, subboard_cell: SmallCell) {
         self.x_field.clear_subfield(subboard_cell);
         self.o_field.clear_subfield(subboard_cell);
+        self.filled_subboards.set_cell(subboard_cell, false);
+        self.subboard_winners.clear_cell(subboard_cell);
     }
 
     // Converters.
@@ -2178,14 +2263,14 @@ impl BigBoard {
         self,
         mut predicate: P,
     ) -> SmallField {
-        let mut filter_field = SmallField::EMPTY;
+        let mut filtered_field = SmallField::EMPTY;
         for subboard_cell in SmallCell::ALL {
             let subboard = self.subboard(subboard_cell);
             if predicate(subboard, subboard_cell) {
-                filter_field.toggle_cell(subboard_cell);
+                filtered_field.toggle_cell(subboard_cell);
             }
         }
-        filter_field
+        filtered_field
     }
 
     /// Transforms each subboard, returning a single occupant
@@ -2288,10 +2373,10 @@ pub enum PlayCellError {
 impl Display for PlayCellError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
-            PlayCellError::Occupied(index) => write!(f, "cell {index:?} is occupied"),
-            PlayCellError::Closed(index) => write!(f, "sub-board {index:?} is complete"),
+            PlayCellError::Occupied(cell) => write!(f, "cell {cell:?} is occupied"),
+            PlayCellError::Closed(cell) => write!(f, "subboard {cell:?} is closed"),
             PlayCellError::Subboard { played, required } => {
-                write!(f, "must play in sub-board {required:?}, not {played:?}")
+                write!(f, "must play in subboard {required:?}, not {played:?}")
             }
         }
     }
@@ -2384,11 +2469,11 @@ impl Game {
     /// cells are confined to that subboard. Otherwise,
     /// they are all playable cells.
     pub const fn legal_cells(&self) -> BigField {
-        let playable = self.board.playable_cells();
-        if let Some(subboard) = self.required_subboard {
-            playable.select_subfield(subboard)
+        if let Some(subboard_cell) = self.required_subboard {
+            let subboard = self.board.subboard(subboard_cell);
+            BigField::with_subfield(subboard_cell, subboard.unoccupied_cells())
         } else {
-            playable
+            self.board.playable_cells()
         }
     }
 
@@ -2513,18 +2598,13 @@ impl Game {
     /// Returns the legal cells which, when played, direct
     /// the oppositing player to play in any of the
     /// specified subboards.
-    pub fn directing_cells(self, subboards: SmallField) -> BigField {
-        let playable = self.board.playable_cells();
-        let legal: BigField;
-        let directing: BigField;
-        if let Some(subboard) = self.required_subboard {
-            legal = playable.select_subfield(subboard);
-            directing = BigField::with_subfield(subboard, subboards);
+    pub fn subboard_directing_cells(self, subboards: SmallField) -> BigField {
+        if let Some(subboard_cell) = self.required_subboard {
+            let subboard = self.board.subboard(subboard_cell);
+            BigField::with_subfield(subboard_cell, subboard.unoccupied_cells() & subboards)
         } else {
-            legal = playable;
-            directing = subboards.replicate();
+            self.board.playable_cells() & subboards.replicate()
         }
-        legal & directing
     }
 }
 
