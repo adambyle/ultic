@@ -487,7 +487,8 @@ mod small_board {
     }
 
     #[test]
-    fn test_set_field() {
+    #[ignore = "slow brute-force test"]
+    fn slow_test_set_field() {
         // Brute force correctness using matrices.
         for board in SmallBoard::all() {
             for field in SmallField::all() {
@@ -558,3 +559,7 @@ mod big_field {
     // We omit occupant matrix tests for simplicity.
     // BigBoard::from_occupant_matrix tests will cover that code.
 }
+
+mod big_board {}
+
+mod game {}

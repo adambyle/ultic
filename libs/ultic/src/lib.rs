@@ -252,7 +252,7 @@ impl Display for SmallCell {
 ///
 /// A field is represented using 9 packed bits. The least significant bit
 /// is the top-left corner. Bits proceed by column, then by row.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct SmallField(u16);
 
 impl SmallField {
@@ -1771,7 +1771,7 @@ impl Display for BigOverlapError {
 impl Error for BigOverlapError {}
 
 /// The state of a 9x9 ultimate tic-tac-toe board.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct BigBoard {
     filled_subboards: SmallField,
     subboard_winners: SmallBoard,
@@ -1846,7 +1846,17 @@ impl BigBoard {
         }
     }
 
-    // TODO add from subboard matrix?
+    /// Constructs a board from a 3x3 matrix of subboards.
+    ///
+    /// Argument matrix is indexed by row then by column.
+    pub fn from_subboard_matrix(subboards: [[SmallBoard; 3]; 3]) -> Self {
+        let mut board = Self::EMPTY;
+        for cell in SmallCell::ALL {
+            let subboard = subboards[cell.row().0 as usize][cell.col().0 as usize];
+            board.set_subboard(cell, subboard);
+        }
+        board
+    }
 
     /// Constructs a board from a 9x9 matrix of cell states: X, O, or [`None`].
     ///
@@ -2023,14 +2033,14 @@ impl BigBoard {
         self.subboard_winners.winner()
     }
 
-    /// Returns the cells corresponding to incomplete subboards
+    /// Returns the cells corresponding to open subboards
     /// which the specified player is capable of winning
     /// (see [`SmallBoard::player_can_win`]).
     pub fn player_winnable_subboards(self, player: Player) -> SmallField {
         self.filter_subboards(|sb, _| sb.player_can_win(player))
     }
 
-    /// Returns the cells corresponding to incomplete subboards
+    /// Returns the cells corresponding to open subboards
     /// which the specified player is capable of winning by playing
     /// a single cell (see [`SmallBoard::player_can_immediately_win`]).
     pub fn player_immediately_winnable_subboards(self, player: Player) -> SmallField {
@@ -2225,6 +2235,18 @@ impl BigBoard {
 
     // Converters.
 
+    /// Returns a 3x3 matrix of subboards.
+    ///
+    /// Indexed by row, then by column.
+    pub fn to_subboard_matrix(self) -> [[SmallBoard; 3]; 3] {
+        let mut subboards = [[SmallBoard::EMPTY; 3]; 3];
+        for cell in SmallCell::ALL {
+            let subboard = self.subboard(cell);
+            subboards[cell.row().0 as usize][cell.col().0 as usize] = subboard;
+        }
+        subboards
+    }
+
     /// Returns a 9x9 matrix of the occupants of the board's cells: X, O, or [`None`].
     ///
     /// Indexed by row, then by column.
@@ -2307,12 +2329,6 @@ impl BigBoard {
             mapped_field.set_subfield(subboard_cell, f(subboard, subboard_cell));
         }
         mapped_field
-    }
-}
-
-impl Default for BigBoard {
-    fn default() -> Self {
-        Self::EMPTY
     }
 }
 
