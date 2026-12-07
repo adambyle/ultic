@@ -235,10 +235,12 @@ mod small_field {
 
     #[test]
     fn test_completion_cells() {
-        for field in SmallField::COMPLETIONS.into_iter().chain(COMPLETE_FIELDS) {
-            assert!(field.completion_cells().is_empty())
-        }
-        for field in INCOMPLETE_FIELDS {
+        for field in SmallField::all() {
+            if field.is_complete() {
+                assert!(field.completion_cells().is_empty());
+                continue;
+            }
+
             let completion_cells = field.completion_cells();
             // Completion cells should complete field.
             for cell in completion_cells {
@@ -247,7 +249,7 @@ mod small_field {
                 assert!(
                     with_cell_set.is_complete(),
                     "completions = {completion_cells:?}\n\
-                    field = {field:?}\ncell = {cell:?}"
+                        field = {field:?}\ncell = {cell:?}"
                 );
             }
             // Non-completion cells should not complete field.
@@ -260,7 +262,7 @@ mod small_field {
                 assert!(
                     !with_cell_set.is_complete(),
                     "completions = {completion_cells:?}\n\
-                    field = {field:?}\ncell = {cell:?}"
+                        field = {field:?}\ncell = {cell:?}"
                 );
             }
         }
@@ -268,11 +270,7 @@ mod small_field {
 
     #[test]
     fn test_expand() {
-        for field in SmallField::COMPLETIONS
-            .into_iter()
-            .chain(COMPLETE_FIELDS)
-            .chain(INCOMPLETE_FIELDS)
-        {
+        for field in SmallField::all() {
             let expanded = field.expand();
             expanded.foreach_subfield(|sf, sc| {
                 if field.is_cell_set(sc) {
@@ -286,13 +284,221 @@ mod small_field {
 
     #[test]
     fn test_replicate() {
-        for field in SmallField::COMPLETIONS
-            .into_iter()
-            .chain(COMPLETE_FIELDS)
-            .chain(INCOMPLETE_FIELDS)
-        {
+        for field in SmallField::all() {
             let replicated = field.replicate();
             replicated.foreach_subfield(|sf, sc| assert_eq!(sf, field, "subfield {sc:?}"));
+        }
+    }
+}
+
+mod small_board {
+    use crate::*;
+
+    #[test]
+    fn test_from_fields() {
+        for x_cells in SmallField::all() {
+            for o_cells in SmallField::all() {
+                let result = SmallBoard::try_from_xo_cells(x_cells, o_cells);
+                if x_cells.overlaps(o_cells) {
+                    assert!(result.is_err());
+                    assert_eq!(result.unwrap_err().0, x_cells & o_cells);
+                } else {
+                    let board = result.unwrap();
+                    assert_eq!(board.x_cells(), x_cells);
+                    assert_eq!(board.o_cells(), o_cells);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_matrix() {
+        for board in SmallBoard::all() {
+            let matrix = board.to_occupant_matrix();
+            assert_eq!(board, SmallBoard::from_occupant_matrix(matrix));
+            assert_eq!(
+                board.x_cells(),
+                SmallField::from_occupant_matrix(matrix, Player::X)
+            );
+            assert_eq!(
+                board.o_cells(),
+                SmallField::from_occupant_matrix(matrix, Player::O)
+            );
+        }
+    }
+
+    #[test]
+    fn test_occupancy() {
+        for board in SmallBoard::all() {
+            let occupied = board.occupied_cells();
+
+            // Basic occupancy operations for redundancy.
+            assert_eq!(occupied, board.x_cells() | board.o_cells());
+            assert!(occupied.contains(board.x_cells()));
+            assert!(occupied.contains(board.o_cells()));
+            for cell in occupied {
+                assert!(board.is_cell_occupied(cell));
+            }
+            for cell in !occupied {
+                assert!(board.is_cell_unoccupied(cell));
+            }
+
+            // Player occupancy matches basic occupancy.
+            for cell in SmallCell::ALL {
+                let occupant = board.cell_occupant(cell);
+                if let Some(occupant) = occupant {
+                    assert!(board.is_cell_occupied(cell));
+                    assert!(board.is_cell_occupied_by(cell, occupant));
+                    assert!(!board.is_cell_occupied_by(cell, !occupant));
+                } else {
+                    assert!(board.is_cell_unoccupied(cell));
+                    assert!(!board.is_cell_occupied_by(cell, Player::X));
+                    assert!(!board.is_cell_occupied_by(cell, Player::O));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_winner() {
+        // Redundancy tests.
+        for board in SmallBoard::all() {
+            if let Some(winner) = board.winner() {
+                assert!(board.player_cells(winner).is_complete());
+                assert!(board.is_player_winner(winner));
+
+                // Other player's state is irrelevant. Multiple
+                // players can be winner on ill-formed boards.
+            } else {
+                assert!(!board.player_cells(Player::X).is_complete());
+                assert!(!board.player_cells(Player::O).is_complete());
+                assert!(!board.is_player_winner(Player::X));
+                assert!(!board.is_player_winner(Player::O));
+            }
+        }
+    }
+
+    #[test]
+    fn test_player_winning_cells() {
+        for board in SmallBoard::all() {
+            if board.winner().is_some() {
+                assert!(board.player_winning_cells(Player::X).is_empty());
+                assert!(board.player_winning_cells(Player::O).is_empty());
+                continue;
+            }
+
+            for player in Player::EACH {
+                let winning_cells = board.player_winning_cells(player);
+                for cell in winning_cells {
+                    let mut with_cell_occ = board;
+                    with_cell_occ.set_cell_occupied_by(cell, player);
+                    assert!(
+                        with_cell_occ.is_player_winner(player),
+                        "board = {board:?}\nwinning cell = {cell:?}"
+                    );
+                }
+                for cell in !winning_cells & board.unoccupied_cells() {
+                    let mut with_cell_occ = board;
+                    with_cell_occ.set_cell_occupied_by(cell, player);
+                    assert!(
+                        !with_cell_occ.is_player_winner(player),
+                        "board = {board:?}\nnon-winning cell = {cell:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_cat() {
+        // Redundancy test.
+        for board in SmallBoard::all() {
+            if board.winner().is_some() {
+                continue;
+            }
+            let x_winnable = board.player_can_win(Player::X);
+            let o_winnable = board.player_can_win(Player::O);
+            if x_winnable || o_winnable {
+                assert!(
+                    !board.is_cat(),
+                    "x can win: {x_winnable}\no can win: {o_winnable}\nboard = {board:?}"
+                );
+            } else {
+                assert!(
+                    board.is_cat(),
+                    "x can win: {x_winnable}\no can win: {o_winnable}\nboard = {board:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_change_cell() {
+        // Brute force correctness using matrices.
+        for board in SmallBoard::all() {
+            let matrix = board.to_occupant_matrix();
+            for cell in SmallCell::ALL {
+                let mut matrix_with_change = matrix;
+                matrix_with_change[cell.row().0 as usize][cell.col().0 as usize] = Some(Player::X);
+                let mut board_with_change = board;
+                board_with_change.set_cell_occupied_by(cell, Player::X);
+                assert_eq!(
+                    board_with_change.cell_occupant(cell),
+                    Some(Player::X),
+                    "board = {board:?}\nchanged = {board_with_change:?}\ncell = {cell:?}"
+                );
+                assert_eq!(
+                    board_with_change.to_occupant_matrix(),
+                    matrix_with_change,
+                    "matrix = {matrix:?}\ncell = {cell:?}"
+                );
+
+                let mut matrix_with_change = matrix;
+                matrix_with_change[cell.row().0 as usize][cell.col().0 as usize] = Some(Player::O);
+                let mut board_with_change = board;
+                board_with_change.set_cell_occupied_by(cell, Player::O);
+                assert_eq!(
+                    board_with_change.cell_occupant(cell),
+                    Some(Player::O),
+                    "board = {board:?}\nchanged = {board_with_change:?}\ncell = {cell:?}"
+                );
+                assert_eq!(
+                    board_with_change.to_occupant_matrix(),
+                    matrix_with_change,
+                    "matrix = {matrix:?}\ncell = {cell:?}"
+                );
+
+                let mut matrix_with_change = matrix;
+                matrix_with_change[cell.row().0 as usize][cell.col().0 as usize] = None;
+                let mut board_with_change = board;
+                board_with_change.clear_cell(cell);
+                assert_eq!(
+                    board_with_change.cell_occupant(cell),
+                    None,
+                    "board = {board:?}\nchanged = {board_with_change:?}\ncell = {cell:?}"
+                );
+                assert_eq!(
+                    board_with_change.to_occupant_matrix(),
+                    matrix_with_change,
+                    "matrix = {matrix:?}\ncell = {cell:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_set_field() {
+        // Brute force correctness using matrices.
+        for board in SmallBoard::all() {
+            for field in SmallField::all() {
+                for player in Player::EACH {
+                    let opp = !player;
+                    let mut board_with_field = board;
+                    board_with_field.set_player_cells(player, field);
+                    assert_eq!(board_with_field.player_cells(player), field);
+                    assert!(!board_with_field.player_cells(opp).overlaps(field));
+                }
+            }
         }
     }
 }
