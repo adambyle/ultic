@@ -141,7 +141,7 @@ impl SmallCell {
 
     /// Returns the cell with the given row and column index.
     pub const fn from_row_col(row: SmallIndex, col: SmallIndex) -> Self {
-        Self(3 * row.value() + col.value())
+        Self(3 * row.0 + col.0)
     }
 
     /// Returns the cell with the given row and column number.
@@ -834,7 +834,7 @@ impl SmallBoard {
         x_cells: SmallField,
         o_cells: SmallField,
     ) -> Result<Self, SmallOverlapEror> {
-        let overlap = x_cells.bits() & o_cells.bits();
+        let overlap = x_cells.0 & o_cells.0;
         if overlap != 0 {
             return Err(SmallOverlapEror(SmallField(overlap)));
         }
@@ -1357,7 +1357,7 @@ impl BigField {
         let mut board = 0;
         while board < 9 {
             let subfield = SmallField::from_bool_matrix(states[board / 3][board % 3]);
-            bits |= (subfield.bits() as u128) << (board * 9);
+            bits |= (subfield.0 as u128) << (board * 9);
             board += 1;
         }
         BigField(bits)
@@ -1384,7 +1384,7 @@ impl BigField {
     /// Constructs a field by checking nested matrices of cell states
     /// for a target player (X or O).
     ///
-    /// Argument is a 3x3 matrix of sub-board 3x3 matrices, each
+    /// Argument is a 3x3 matrix of subboard 3x3 matrices, each
     /// indexed by row then by column.
     pub const fn from_nested_occupant_matrices(
         occupants: [[[[Option<Player>; 3]; 3]; 3]; 3],
@@ -1394,7 +1394,7 @@ impl BigField {
         let mut board = 0;
         while board < 9 {
             let subfield = SmallField::from_occupant_matrix(occupants[board / 3][board % 3], check);
-            bits |= (subfield.bits() as u128) << (board * 9);
+            bits |= (subfield.0 as u128) << (board * 9);
             board += 1;
         }
         BigField(bits)
@@ -1413,7 +1413,7 @@ impl BigField {
 
     /// Returns this field with only the subfields set whose corresponding
     /// subfield cells are set in the mask.
-    pub const fn mask_subfields(self, subfield_mask: SmallField) -> Self {
+    pub const fn select_subfields(self, subfield_mask: SmallField) -> Self {
         let bits = self.0 & subfield_mask.expand().0;
         Self(bits)
     }
@@ -1452,7 +1452,7 @@ impl BigField {
         self.0 == 0
     }
 
-    /// Returns [`true`] if all cells on a small board are present
+    /// Returns [`true`] if all cells on a big board are present
     /// in the set.
     pub const fn is_filled(self) -> bool {
         self.0 == Self::FILLED_BITS
@@ -1546,7 +1546,7 @@ impl BigField {
 
     /// Matrix of true/false values representing filled/unfilled state.
     ///
-    /// Returned matrix is a 3x3 matrix of sub-board 3x3 matrices, each
+    /// Returned matrix is a 3x3 matrix of subboard 3x3 matrices, each
     /// indexed by row then by column.
     pub const fn to_nested_bool_matrices(self) -> [[[[bool; 3]; 3]; 3]; 3] {
         let mut matrices = [[[[false; 3]; 3]; 3]; 3];
@@ -2008,7 +2008,7 @@ impl BigBoard {
     /// These are the unoccupied cells in [open subboards](Self::open_subboards).
     pub const fn playable_cells(self) -> BigField {
         self.unoccupied_cells()
-            .mask_subfields(self.open_subboards())
+            .select_subfields(self.open_subboards())
     }
 
     /// Returns [`true`] if the specified player has a win
@@ -2112,7 +2112,7 @@ impl BigBoard {
     /// Returns the [playable cells](Self::playable_cells) which,
     /// when played, direct the opposing player to play in
     /// any of the specified subboards.
-    pub fn directing_cells(self, subboards: SmallField) -> BigField {
+    pub fn subboard_directing_cells(self, subboards: SmallField) -> BigField {
         self.playable_cells() & subboards.replicate()
     }
 
@@ -2233,8 +2233,7 @@ impl BigBoard {
         let mut i = 0;
         while i < 81 {
             let cell = BigCell::ALL[i];
-            matrix[cell.row().value() as usize][cell.col().value() as usize] =
-                self.cell_occupant(cell);
+            matrix[cell.row().0 as usize][cell.col().0 as usize] = self.cell_occupant(cell);
             i += 1;
         }
         matrix
@@ -2249,7 +2248,7 @@ impl BigBoard {
         let mut offset = 0;
         while offset < 9 {
             let subboard_cell = SmallCell(offset);
-            matrix[subboard_cell.row().value() as usize][subboard_cell.col().value() as usize] =
+            matrix[subboard_cell.row().0 as usize][subboard_cell.col().0 as usize] =
                 self.subboard(subboard_cell).to_occupant_matrix();
             offset += 1;
         }
@@ -2562,7 +2561,7 @@ impl Game {
     }
 
     /// Fills a cell on the game board. Automatically adjusts
-    /// the next required sub-board and advances the turn.
+    /// the next required subboard and advances the turn.
     ///
     /// If the cell is illegal:
     ///   - In debug builds, it will panic.
@@ -2579,12 +2578,12 @@ impl Game {
         self.next_turn();
     }
 
-    /// Fills a cell on the game board. Automatically adjust the next required sub-board.
+    /// Fills a cell on the game board. Automatically adjust the next required subboard.
     ///
     /// # Errors
     ///
     /// Returns an error if the move is invalid based on the cell being occupied or
-    /// the cell not being in the required sub-board.
+    /// the cell not being in the required subboard.
     pub const fn play_cell(&mut self, cell_index: BigCell) -> Result<(), PlayCellError> {
         if self.is_cell_legal(cell_index) {
             self.play_cell_unchecked(cell_index);
@@ -2596,7 +2595,7 @@ impl Game {
     // Strategic fields.
 
     /// Returns the legal cells which, when played, direct
-    /// the oppositing player to play in any of the
+    /// the opposing player to play in any of the
     /// specified subboards.
     pub fn subboard_directing_cells(self, subboards: SmallField) -> BigField {
         if let Some(subboard_cell) = self.required_subboard {
@@ -2660,8 +2659,8 @@ impl Display for Game {
                 let subcell = cell.subcell();
                 let subboard = self.board.subboard(subboard_cell);
 
-                // If sub-board is complete, only one center symbol is drawn.
-                // Otherwise, draw each cell in the sub-board.
+                // If subboard is complete, only one center symbol is drawn.
+                // Otherwise, draw each cell in the subboard.
                 if let Some(winner) = subboard.winner() {
                     if subcell == SmallCell::CENTER {
                         write!(f, "{winner}")?;

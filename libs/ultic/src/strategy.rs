@@ -39,12 +39,12 @@ impl StrategySansSubboard {
 
     fn game_winning(&mut self, game: &Game) -> BigField {
         self.subboard_winning(game)
-            .mask_subfields(game.board.player_winning_subboards(game.turn))
+            .select_subfields(game.board.player_winning_subboards(game.turn))
     }
 
     fn game_blocking(&mut self, game: &Game) -> BigField {
         self.subboard_blocking(game)
-            .mask_subfields(game.board.player_winning_subboards(game.turn.opp()))
+            .select_subfields(game.board.player_winning_subboards(game.turn.opp()))
     }
 
     fn directing(&self, subboards: SmallField) -> BigField {
